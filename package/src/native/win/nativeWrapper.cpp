@@ -1398,9 +1398,8 @@ public:
     void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
                                    TerminationStatus status, int error_code,
                                    const CefString& error_string) override {
-        ::log("[CEF] The page's process ended: webview=" + std::to_string(webview_id_) +
-              " status=" + std::to_string(static_cast<int>(status)) +
-              " code=" + std::to_string(error_code) + " " + error_string.ToString());
+        printf("[CEF] The page's process ended: webview=%u status=%d code=%d %s\n",
+               webview_id_, static_cast<int>(status), error_code, error_string.ToString().c_str());
         if (webview_event_handler_) {
             webview_event_handler_(webview_id_, _strdup("renderer-terminated"),
                                    _strdup(std::to_string(static_cast<int>(status)).c_str()));
