@@ -1571,6 +1571,10 @@ public:
         traceCEFNavigation(webview_id_, "renderer-terminated",
                            "status=" + std::to_string(static_cast<int>(status)) +
                            " " + errorString.ToString(), errorCode);
+        if (webview_event_handler_) {
+            webview_event_handler_(webview_id_, strdup("renderer-terminated"),
+                                   strdup(std::to_string(static_cast<int>(status)).c_str()));
+        }
     }
 
     // Context menu handler with DevTools option
@@ -12319,6 +12323,12 @@ ELECTROBUN_EXPORT void setWindowFullScreen(void* window, bool fullScreen) {
             }
         }
     });
+}
+
+// `_NET_WM_STATE_FULLSCREEN` is already a window without borders over the whole
+// screen, without a change of the display's mode.
+ELECTROBUN_EXPORT void setWindowBorderless(void* window, bool borderless) {
+    setWindowFullScreen(window, borderless);
 }
 
 ELECTROBUN_EXPORT bool isWindowFullScreen(void* window) {

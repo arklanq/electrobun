@@ -36,4 +36,6 @@ export default {
 		new ElectrobunEvent<DetailData, {}>("download-completed", data),
 	downloadFailed: (data: DetailData) =>
 		new ElectrobunEvent<DetailData, {}>("download-failed", data),
+	rendererTerminated: (data: DetailData) =>
+		new ElectrobunEvent<DetailData, {}>("renderer-terminated", data),
 };

@@ -230,6 +230,9 @@ const maximized = win.isMaximized();
 win.setFullScreen(true);
 const fullScreen = win.isFullScreen();
 
+win.setBorderless(true);  // No title bar, over the whole screen, same page.
+win.setBorderless(false); // Back to the previous style and frame.
+
 win.setAlwaysOnTop(true);
 const alwaysOnTop = win.isAlwaysOnTop();
 

@@ -34,6 +34,7 @@ static void ElectrobunNotificationOnMain(void (^block)(void)) {
 - (instancetype)initWithCenter:(id<ElectrobunNotificationCenter>)center
                   legacyCenter:(id<ElectrobunLegacyNotificationCenter>)legacyCenter;
 - (BOOL)submit:(NSDictionary *)options;
+- (void)requestAuthorization;
 - (void)shutdown;
 @end
 
@@ -96,7 +97,14 @@ static void ElectrobunNotificationOnMain(void (^block)(void)) {
   }
   if (_pending.count >= 1024) return NO;
   [_pending addObject:request];
-  if (_requestingAuthorization) return YES;
+  [self requestAuthorization];
+  return YES;
+}
+
+/// Asks the user on the first call and delivers what waits for the answer.
+- (void)requestAuthorization {
+  NSAssert([NSThread isMainThread], @"Notification state belongs to the UI thread");
+  if (_stopped || !_center || _requestingAuthorization) return;
   _requestingAuthorization = YES;
   __weak ElectrobunNotificationController *weakSelf = self;
   [_center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)
@@ -119,7 +127,6 @@ static void ElectrobunNotificationOnMain(void (^block)(void)) {
       }
     });
   }];
-  return YES;
 }
 
 - (void)deliverLegacy:(UNNotificationRequest *)request {

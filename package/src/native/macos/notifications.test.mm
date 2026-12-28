@@ -141,6 +141,18 @@ int main() {
     CHECK([controller submit:options(@"authorization-error", YES, NO)]);
     center.authorization(NO, [NSError errorWithDomain:@"test" code:1 userInfo:nil]);
     CHECK(center.requests.count == 3 && legacy.requests.count == 0);
+
+    // The question can come before the first notification; one that is shown
+    // while the question is open waits for the answer.
+    const NSUInteger asked = center.authorizationCount;
+    [controller requestAuthorization];
+    CHECK(center.authorizationCount == asked + 1);
+    CHECK([controller submit:options(@"during-question", YES, NO)]);
+    CHECK(center.authorizationCount == asked + 1 && center.requests.count == 3);
+    center.authorization(YES, nil);
+    CHECK(center.requests.count == 4);
+    CHECK([center.requests[3].identifier isEqual:@"during-question"]);
+
     CHECK((![controller submit:@{@"id": @"bad", @"title": @1}]));
     CHECK((![controller submit:@{@"id": @"bad", @"title": @"T", @"data": NSDate.date}]));
 
@@ -150,7 +162,7 @@ int main() {
     CHECK(![controller submit:options(@"too-late", YES, NO)]);
     center.authorization(YES, nil);
     respond(controller, center.requests[0], UNNotificationDefaultActionIdentifier);
-    CHECK(center.requests.count == 3 && events.count == 2);
+    CHECK(center.requests.count == 4 && events.count == 2);
 
     ElectrobunNotificationController *development = [[ElectrobunNotificationController alloc] initWithCenter:nil legacyCenter:legacy];
     development.eventHandler = ^(NSString *json) {

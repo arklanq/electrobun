@@ -233,6 +233,10 @@ const core = (() => {
 				args: [FFIType.u32, FFIType.bool],
 				returns: FFIType.void,
 			},
+			setWindowBorderless: {
+				args: [FFIType.u32, FFIType.bool],
+				returns: FFIType.void,
+			},
 			isWindowFullScreen: {
 				args: [FFIType.u32],
 				returns: FFIType.bool,
@@ -601,6 +605,10 @@ const core = (() => {
 			showNotificationWithOptions: {
 				args: [FFIType.cstring],
 				returns: FFIType.bool,
+			},
+			requestNotificationPermission: {
+				args: [],
+				returns: FFIType.void,
 			},
 			setNotificationHandler: {
 				args: [FFIType.function],
@@ -1757,6 +1765,17 @@ const _ffiImpl = {
 			core_.symbols.setWindowFullScreen(winId, fullScreen);
 		},
 
+		setWindowBorderless: (params: { winId: number; borderless: boolean }) => {
+			const { winId, borderless } = params;
+			const windowPtr = getWindowPtr(winId);
+
+			if (!windowPtr) {
+				throw `Can't set borderless. Window no longer exists`;
+			}
+
+			core_.symbols.setWindowBorderless(winId, borderless);
+		},
+
 		isWindowFullScreen: (params: { winId: number }): boolean => {
 			const { winId } = params;
 			const windowPtr = getWindowPtr(winId);
@@ -2394,6 +2413,9 @@ const _ffiImpl = {
 		openPath: (params: { path: string }): boolean => {
 			const { path } = params;
 			return core_.symbols.openPath(toCString(path));
+		},
+		requestNotificationPermission: (): void => {
+			core_.symbols.requestNotificationPermission();
 		},
 		showNotification: (params: NormalizedNotificationOptions): void => {
 			if (process.platform === "darwin") {
@@ -3483,6 +3505,7 @@ const webviewEventHandler = (id: number, eventName: string, detail: string) => {
 		"load-started": "loadStarted",
 		"load-committed": "loadCommitted",
 		"load-finished": "loadFinished",
+		"renderer-terminated": "rendererTerminated",
 	};
 
 	const mappedName = eventMap[eventName];

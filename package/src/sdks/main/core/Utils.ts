@@ -110,6 +110,14 @@ export const showNotification = (options: NotificationOptions): string => {
 	return normalized.id;
 };
 
+/**
+ * Ask the user to allow notifications now, so that the question does not wait
+ * for the first notification. macOS asks only once; other systems never ask.
+ */
+export const requestNotificationPermission = (): void => {
+	ffi.request.requestNotificationPermission();
+};
+
 /** Listen for macOS notification clicks while this process is running. */
 export const onNotificationClick = (
 	callback: (notification: NotificationClick) => void,

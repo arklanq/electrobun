@@ -338,8 +338,11 @@ stopWatchingCreatedViews();
 
 Supported instance event names are `will-navigate`, `did-navigate`,
 `did-navigate-in-page`, `did-commit-navigation`, `dom-ready`,
-`download-started`, `download-progress`, `download-completed`, and
-`download-failed`.
+`download-started`, `download-progress`, `download-completed`,
+`download-failed`, and `renderer-terminated`.
+
+CEF views emit `renderer-terminated` when the page's process crashed or was
+killed. The view stays empty until the application loads a page again.
 
 ## Typed RPC
 

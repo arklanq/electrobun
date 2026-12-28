@@ -366,6 +366,16 @@ export class BrowserWindow<T extends RPCWithTransport = RPCWithTransport> {
 		return ffi.request.setWindowFullScreen({ winId: this.id, fullScreen });
 	}
 
+	/**
+	 * Takes the title bar and borders off this window and covers its whole
+	 * screen, on macOS with the menu bar and the Dock but without a Space of its
+	 * own. `false` brings back the window's style and frame. On Windows and Linux
+	 * this is the same as `setFullScreen`.
+	 */
+	setBorderless(borderless: boolean) {
+		return ffi.request.setWindowBorderless({ winId: this.id, borderless });
+	}
+
 	isFullScreen(): boolean {
 		return ffi.request.isWindowFullScreen({ winId: this.id });
 	}

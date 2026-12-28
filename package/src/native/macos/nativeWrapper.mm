@@ -26,6 +26,21 @@ static bool wgpuDebugEnabled() {
   cached = (val && strcmp(val, "1") == 0) ? 1 : 0;
   return cached == 1;
 }
+
+static bool debugLogEnabled() {
+  static const bool enabled = [] {
+    const char *value = getenv("ELECTROBUN_DEBUG_LOG");
+    return value && strcmp(value, "1") == 0;
+  }();
+  return enabled;
+}
+// Several lines for every file a page loads, so only on request.
+#define debugLog(...)                                                          \
+  do {                                                                         \
+    if (debugLogEnabled())                                                     \
+      NSLog(__VA_ARGS__);                                                      \
+  } while (0)
+
 #include "pending_resize_queue.h"
 #include "frame_policy.h"
 #include "cookie_properties.h"
@@ -1136,6 +1151,12 @@ typedef void (*UIViewDestroyCallback)(void *);
 @property(nonatomic, assign) NSTimeInterval lastFullscreenDiagnosticTime;
 - (void)requestFullscreen:(BOOL)fullscreen forWindow:(NSWindow *)window;
 - (void)finishFullscreenTransitionForWindow:(NSWindow *)window;
+@property(nonatomic, assign) BOOL borderless;
+@property(nonatomic, assign) BOOL hasPendingBorderlessTarget;
+@property(nonatomic, assign) BOOL pendingBorderlessTarget;
+@property(nonatomic, assign) NSRect frameBeforeBorderless;
+@property(nonatomic, assign) NSWindowStyleMask styleBeforeBorderless;
+- (void)requestBorderless:(BOOL)borderless forWindow:(NSWindow *)window;
 @property(nonatomic, assign) double buttonPositionX;
 @property(nonatomic, assign) double buttonPositionY;
 @end
@@ -1751,17 +1772,17 @@ static void schedulePendingResizeDrain() {
 }
 
 - (void)updateBuffer:(const void *)buffer width:(int)width height:(int)height {
-  NSLog(@"DEBUG OSR updateBuffer: Enter, buffer=%p, width=%d, height=%d",
+  debugLog(@"DEBUG OSR updateBuffer: Enter, buffer=%p, width=%d, height=%d",
         buffer, width, height);
 
   if (!buffer || width <= 0 || height <= 0) {
-    NSLog(@"DEBUG OSR updateBuffer: Invalid params, returning");
+    debugLog(@"DEBUG OSR updateBuffer: Invalid params, returning");
     return;
   }
 
   // Sanity check for reasonable buffer sizes (max 8K resolution)
   if (width > 8192 || height > 8192) {
-    NSLog(@"DEBUG OSR updateBuffer: Size too large, returning");
+    debugLog(@"DEBUG OSR updateBuffer: Size too large, returning");
     return;
   }
 
@@ -1769,17 +1790,17 @@ static void schedulePendingResizeDrain() {
 
   // Sanity check for allocation size (max 256MB)
   if (requiredSize > 256 * 1024 * 1024) {
-    NSLog(@"DEBUG OSR updateBuffer: Required size too large, returning");
+    debugLog(@"DEBUG OSR updateBuffer: Required size too large, returning");
     return;
   }
 
-  NSLog(@"DEBUG OSR updateBuffer: About to lock, _bufferLock=%p", _bufferLock);
+  debugLog(@"DEBUG OSR updateBuffer: About to lock, _bufferLock=%p", _bufferLock);
   [_bufferLock lock];
-  NSLog(@"DEBUG OSR updateBuffer: Lock acquired");
+  debugLog(@"DEBUG OSR updateBuffer: Lock acquired");
 
   // Reallocate buffer if needed
   if (_pixelBufferSize < requiredSize) {
-    NSLog(@"DEBUG OSR updateBuffer: Reallocating buffer from %zu to %zu",
+    debugLog(@"DEBUG OSR updateBuffer: Reallocating buffer from %zu to %zu",
           _pixelBufferSize, requiredSize);
     if (_pixelBuffer) {
       free(_pixelBuffer);
@@ -1788,38 +1809,38 @@ static void schedulePendingResizeDrain() {
     _pixelBuffer = malloc(requiredSize);
     if (_pixelBuffer) {
       _pixelBufferSize = requiredSize;
-      NSLog(@"DEBUG OSR updateBuffer: Buffer allocated at %p", _pixelBuffer);
+      debugLog(@"DEBUG OSR updateBuffer: Buffer allocated at %p", _pixelBuffer);
     } else {
       _pixelBufferSize = 0;
-      NSLog(@"DEBUG OSR updateBuffer: Buffer allocation failed!");
+      debugLog(@"DEBUG OSR updateBuffer: Buffer allocation failed!");
       [_bufferLock unlock];
       return;
     }
   }
 
-  NSLog(@"DEBUG OSR updateBuffer: About to memcpy %zu bytes", requiredSize);
+  debugLog(@"DEBUG OSR updateBuffer: About to memcpy %zu bytes", requiredSize);
   memcpy(_pixelBuffer, buffer, requiredSize);
   _bufferWidth = width;
   _bufferHeight = height;
   _hasNewFrame = YES;
 
   [_bufferLock unlock];
-  NSLog(@"DEBUG OSR updateBuffer: Lock released, requesting redraw");
+  debugLog(@"DEBUG OSR updateBuffer: Lock released, requesting redraw");
 
   // Request redraw on main thread
   dispatch_async(dispatch_get_main_queue(), ^{
     [self setNeedsDisplay:YES];
   });
-  NSLog(@"DEBUG OSR updateBuffer: Exit");
+  debugLog(@"DEBUG OSR updateBuffer: Exit");
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
-  NSLog(@"DEBUG OSR drawRect: Enter");
+  debugLog(@"DEBUG OSR drawRect: Enter");
   [_bufferLock lock];
 
   if (!_pixelBuffer || _bufferWidth == 0 || _bufferHeight == 0) {
     [_bufferLock unlock];
-    NSLog(@"DEBUG OSR drawRect: No buffer, returning");
+    debugLog(@"DEBUG OSR drawRect: No buffer, returning");
     return;
   }
 
@@ -1842,17 +1863,17 @@ static void schedulePendingResizeDrain() {
   [_bufferLock unlock];
 
   if (!renderData) {
-    NSLog(@"DEBUG OSR drawRect: No render data, returning");
+    debugLog(@"DEBUG OSR drawRect: No render data, returning");
     return;
   }
 
   CGContextRef context = [[NSGraphicsContext currentContext] CGContext];
   if (!context) {
-    NSLog(@"DEBUG OSR drawRect: No context, returning");
+    debugLog(@"DEBUG OSR drawRect: No context, returning");
     return;
   }
 
-  NSLog(@"DEBUG OSR drawRect: Creating bitmap context %dx%d", width, height);
+  debugLog(@"DEBUG OSR drawRect: Creating bitmap context %dx%d", width, height);
 
   // Create a CGImage from the pixel buffer (BGRA format)
   CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
@@ -1886,7 +1907,7 @@ static void schedulePendingResizeDrain() {
     CGContextRelease(bitmapContext);
   }
   CGColorSpaceRelease(colorSpace);
-  NSLog(@"DEBUG OSR drawRect: Exit");
+  debugLog(@"DEBUG OSR drawRect: Exit");
 }
 
 // Mouse event handling - forward to CEF
@@ -2285,7 +2306,7 @@ static void schedulePendingResizeDrain() {
   // If the response cannot be shown (e.g., binary file, attachment), trigger
   // download
   if (!navigationResponse.canShowMIMEType) {
-    NSLog(@"DEBUG WKWebView Download: Cannot show MIME type, triggering "
+    debugLog(@"DEBUG WKWebView Download: Cannot show MIME type, triggering "
           @"download for %@",
           navigationResponse.response.URL.absoluteString);
     decisionHandler(WKNavigationResponsePolicyDownload);
@@ -2320,7 +2341,7 @@ static void schedulePendingResizeDrain() {
 - (void)webView:(WKWebView *)webView
      navigationAction:(WKNavigationAction *)navigationAction
     didBecomeDownload:(WKDownload *)download API_AVAILABLE(macos(11.3)) {
-  NSLog(@"DEBUG WKWebView Download: Navigation action became download");
+  debugLog(@"DEBUG WKWebView Download: Navigation action became download");
   download.delegate = self;
 }
 
@@ -2328,7 +2349,7 @@ static void schedulePendingResizeDrain() {
 - (void)webView:(WKWebView *)webView
     navigationResponse:(WKNavigationResponse *)navigationResponse
      didBecomeDownload:(WKDownload *)download API_AVAILABLE(macos(11.3)) {
-  NSLog(@"DEBUG WKWebView Download: Navigation response became download");
+  debugLog(@"DEBUG WKWebView Download: Navigation response became download");
   download.delegate = self;
 }
 
@@ -2339,7 +2360,7 @@ static void schedulePendingResizeDrain() {
                  completionHandler:
                      (void (^)(NSURL *_Nullable destination))completionHandler
     API_AVAILABLE(macos(11.3)) {
-  NSLog(@"DEBUG WKWebView Download: Deciding destination for %@",
+  debugLog(@"DEBUG WKWebView Download: Deciding destination for %@",
         suggestedFilename);
 
   // Get the Downloads folder
@@ -2369,7 +2390,7 @@ static void schedulePendingResizeDrain() {
     }
 
     NSURL *destinationURL = [NSURL fileURLWithPath:destinationPath];
-    NSLog(@"DEBUG WKWebView Download: Saving to %@", destinationPath);
+    debugLog(@"DEBUG WKWebView Download: Saving to %@", destinationPath);
 
     // Store the path for this download so we can reference it in completion
     // handlers
@@ -2413,7 +2434,7 @@ static void schedulePendingResizeDrain() {
 }
 
 - (void)downloadDidFinish:(WKDownload *)download API_AVAILABLE(macos(11.3)) {
-  NSLog(@"DEBUG WKWebView Download: Download finished successfully");
+  debugLog(@"DEBUG WKWebView Download: Download finished successfully");
 
   // Remove KVO observer
   if ([self.observedDownloads containsObject:download]) {
@@ -3120,10 +3141,10 @@ static void schedulePendingResizeDrain() {
       return;
     }
 
-    NSLog(@"DEBUG WKWebView: Loading HTML content for webview %u: %.50s...",
+    debugLog(@"DEBUG WKWebView: Loading HTML content for webview %u: %.50s...",
           self.webviewId, htmlNSString.UTF8String);
     [self.webView loadHTMLString:htmlNSString baseURL:nil];
-    NSLog(@"DEBUG WKWebView: loadHTMLString completed for webview ID: %u",
+    debugLog(@"DEBUG WKWebView: loadHTMLString completed for webview ID: %u",
           self.webviewId);
   });
 }
@@ -6110,13 +6131,13 @@ public:
   virtual void OnPaint(CefRefPtr<CefBrowser> browser, PaintElementType type,
                        const RectList &dirtyRects, const void *buffer,
                        int width, int height) override {
-    NSLog(@"DEBUG CEF OnPaint: osr_enabled=%d, osr_view=%p, buffer=%p, "
+    debugLog(@"DEBUG CEF OnPaint: osr_enabled=%d, osr_view=%p, buffer=%p, "
           @"width=%d, height=%d",
           osr_enabled_, osr_view_, buffer, width, height);
     if (osr_enabled_ && osr_view_ && buffer && width > 0 && height > 0) {
-      NSLog(@"DEBUG CEF OnPaint: Calling updateBuffer");
+      debugLog(@"DEBUG CEF OnPaint: Calling updateBuffer");
       [osr_view_ updateBuffer:buffer width:width height:height];
-      NSLog(@"DEBUG CEF OnPaint: updateBuffer completed");
+      debugLog(@"DEBUG CEF OnPaint: updateBuffer completed");
     }
   }
 
@@ -6126,7 +6147,7 @@ public:
                    CefRefPtr<CefDownloadItem> download_item,
                    const CefString &suggested_name,
                    CefRefPtr<CefBeforeDownloadCallback> callback) override {
-    NSLog(@"DEBUG CEF Download: OnBeforeDownload for %s",
+    debugLog(@"DEBUG CEF Download: OnBeforeDownload for %s",
           suggested_name.ToString().c_str());
 
     // Get the Downloads folder
@@ -6157,7 +6178,7 @@ public:
         counter++;
       }
 
-      NSLog(@"DEBUG CEF Download: Saving to %@", destinationPath);
+      debugLog(@"DEBUG CEF Download: Saving to %@", destinationPath);
 
       // Store the path for this download
       uint32_t downloadId = download_item->GetId();
@@ -6194,7 +6215,7 @@ public:
 
     if (download_item->IsComplete()) {
       std::string fullPath = download_item->GetFullPath().ToString();
-      NSLog(@"DEBUG CEF Download: Download complete - %s", fullPath.c_str());
+      debugLog(@"DEBUG CEF Download: Download complete - %s", fullPath.c_str());
 
       // Send download-completed event
       if (webview_event_handler_) {
@@ -6208,7 +6229,7 @@ public:
         std::string escapedPath = EscapeJavaScriptString(fullPath);
         std::string eventData = "{\"filename\":\"" + escapedFilename +
                                 "\",\"path\":\"" + escapedPath + "\"}";
-        NSLog(@"DEBUG CEF Download: Sending event data - %s",
+        debugLog(@"DEBUG CEF Download: Sending event data - %s",
               eventData.c_str());
         // Use strdup to create persistent copies for the FFI callback
         webview_event_handler_(webview_id_, strdup("download-completed"),
@@ -6218,7 +6239,7 @@ public:
       // Clean up
       download_paths_.erase(downloadId);
     } else if (download_item->IsCanceled()) {
-      NSLog(@"DEBUG CEF Download: Download canceled");
+      debugLog(@"DEBUG CEF Download: Download canceled");
 
       // Send download-failed event
       if (webview_event_handler_) {
@@ -6255,6 +6276,24 @@ public:
   static NSTimeInterval lastCmdClickTime;
 
   // Handle all navigation requests
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
+                                 TerminationStatus status, int error_code,
+                                 const CefString &error_string) override {
+    NSLog(@"[CEF] The page's process ended: webview=%u status=%d code=%d %s",
+          webview_id_, static_cast<int>(status), error_code,
+          error_string.ToString().c_str());
+    if (webview_event_handler_) {
+      // The callback reads the text later, on another thread.
+      char *detail = strdup(std::to_string(static_cast<int>(status)).c_str());
+      webview_event_handler_(webview_id_, "renderer-terminated", detail);
+      dispatch_after(
+          dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+          dispatch_get_main_queue(), ^{
+            free(detail);
+          });
+    }
+  }
+
   bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                       CefRefPtr<CefRequest> request, bool user_gesture,
                       bool is_redirect) override {
@@ -7256,38 +7295,38 @@ public:
 
       WebviewAllowedProtocols allowed = getWebviewAllowedProtocols(webviewId_);
       if (urlStr.find("views://") == 0 && allowed.views) {
-        NSLog(@"DEBUG CEF: Processing views:// URL: %s", urlStr.c_str());
+        debugLog(@"DEBUG CEF: Processing views:// URL: %s", urlStr.c_str());
         NSString *normalizedPath = normalizeViewsRelativePath(
             [NSString stringWithUTF8String:urlStr.c_str()]);
         std::string relativePath =
             normalizedPath ? std::string([normalizedPath UTF8String])
                            : std::string();
-        NSLog(@"DEBUG CEF FIXED: relativePath = '%s'", relativePath.c_str());
+        debugLog(@"DEBUG CEF FIXED: relativePath = '%s'", relativePath.c_str());
 
         // Check if this is the internal HTML request.
-        NSLog(@"DEBUG CEF: Comparing relativePath '%s' with "
+        debugLog(@"DEBUG CEF: Comparing relativePath '%s' with "
               @"'internal/index.html'",
               relativePath.c_str());
         if (relativePath == "internal/index.html") {
-          NSLog(
+          debugLog(
               @"DEBUG CEF: Handling views://internal/index.html for webview %u",
               webviewId_);
           // Use stored HTML content instead of JSCallback
           const char *htmlContent = getWebviewHTMLContent(webviewId_);
           if (!htmlContent) {
             // Fallback to default if no content set
-            NSLog(@"DEBUG CEF: No HTML content found for webview %u, using "
+            debugLog(@"DEBUG CEF: No HTML content found for webview %u, using "
                   @"fallback",
                   webviewId_);
             htmlContent = strdup("<html><body>No content set</body></html>");
           } else {
-            NSLog(@"DEBUG CEF: Retrieved HTML content for webview %u",
+            debugLog(@"DEBUG CEF: Retrieved HTML content for webview %u",
                   webviewId_);
           }
 
           if (htmlContent) {
             size_t len = strlen(htmlContent);
-            NSLog(
+            debugLog(
                 @"DEBUG CEF: HTML content length: %zu, content preview: %.100s",
                 len, htmlContent);
             mimeTypeBlock = "text/html";
@@ -7295,19 +7334,19 @@ public:
             hasResponseBlock = true;
             free((void *)htmlContent); // Free the strdup'd memory
           } else {
-            NSLog(@"DEBUG CEF: No HTML content to load");
+            debugLog(@"DEBUG CEF: No HTML content to load");
           }
         } else {
-          NSLog(@"DEBUG CEF: Attempting to read views file: %s",
+          debugLog(@"DEBUG CEF: Attempting to read views file: %s",
                 urlStr.c_str());
           NSData *data = readViewsFile(urlStr.c_str());
           if (data) {
-            NSLog(@"DEBUG CEF: Successfully read views file, length: %lu",
+            debugLog(@"DEBUG CEF: Successfully read views file, length: %lu",
                   (unsigned long)data.length);
             // Determine MIME type using shared function
             std::string mimeType = getMimeTypeFromUrl(relativePath);
             const char *mimeTypePtr = strdup(mimeType.c_str());
-            NSLog(@"DEBUG CEF: Set MIME type '%s' for file: %s",
+            debugLog(@"DEBUG CEF: Set MIME type '%s' for file: %s",
                   mimeType.c_str(), relativePath.c_str());
             // REMOVED: jsUtils.getMimeType callback (now using file extension
             // detection)
@@ -7323,7 +7362,7 @@ public:
                                      (const char *)data.bytes + data.length);
             hasResponseBlock = true;
           } else {
-            NSLog(@"DEBUG CEF: Failed to read views file: %s", urlStr.c_str());
+            debugLog(@"DEBUG CEF: Failed to read views file: %s", urlStr.c_str());
           }
         }
       } else if (urlStr.find("appdata://") == 0 && allowed.appData) {
@@ -7427,7 +7466,7 @@ public:
                                        const CefString &scheme_name,
                                        CefRefPtr<CefRequest> request) override {
 
-    NSLog(@"DEBUG CEF Factory: Create called for URL: %s",
+    debugLog(@"DEBUG CEF Factory: Create called for URL: %s",
           request->GetURL().ToString().c_str());
 
     // Get webview ID from browser ID
@@ -7436,13 +7475,13 @@ public:
     auto it = browserToWebviewMap.find(browserId);
     uint32_t webviewId = (it != browserToWebviewMap.end()) ? it->second : 0;
 
-    NSLog(@"DEBUG CEF Factory: Creating handler for browser %d -> webview %u",
+    debugLog(@"DEBUG CEF Factory: Creating handler for browser %d -> webview %u",
           browserId, webviewId);
 
     // Debug: print all current mappings
-    NSLog(@"DEBUG CEF Factory: Current browser-to-webview mappings:");
+    debugLog(@"DEBUG CEF Factory: Current browser-to-webview mappings:");
     for (const auto &pair : browserToWebviewMap) {
-      NSLog(@"  Browser %d -> Webview %u", pair.first, pair.second);
+      debugLog(@"  Browser %d -> Webview %u", pair.first, pair.second);
     }
 
     return new ElectrobunSchemeHandler(webviewId);
@@ -7575,17 +7614,21 @@ private:
 
       NSView *contentView = window.contentView;
 
-      CGFloat adjustedY =
-          contentView.bounds.size.height - frame.origin.y - frame.size.height;
-      CefRect cefBounds((int)frame.origin.x, (int)adjustedY,
-                        (int)frame.size.width, (int)frame.size.height);
+      // The window may have changed its size since the caller asked for this
+      // view, and no resize reaches a view that does not exist yet.
+      const NSRect viewFrame = self.fullSize ? contentView.bounds : frame;
+      CGFloat adjustedY = contentView.bounds.size.height -
+                          viewFrame.origin.y - viewFrame.size.height;
+      CefRect cefBounds((int)viewFrame.origin.x, (int)adjustedY,
+                        (int)viewFrame.size.width, (int)viewFrame.size.height);
 
       // Use OSR (windowless) mode for transparent windows
       if (transparent) {
         self.isOSRMode = YES;
         // Create OSR view
-        NSRect osrFrame = NSMakeRect(frame.origin.x, adjustedY,
-                                     frame.size.width, frame.size.height);
+        NSRect osrFrame =
+            NSMakeRect(viewFrame.origin.x, adjustedY, viewFrame.size.width,
+                       viewFrame.size.height);
         self.osrView = [[CEFOSRView alloc] initWithFrame:osrFrame];
         [contentView addSubview:self.osrView];
         self.nsView = self.osrView;
@@ -7609,7 +7652,8 @@ private:
       // Configure OSR if enabled
       if (transparent && self.osrView) {
         self.client->SetOSRView(self.osrView);
-        self.client->SetViewSize((int)frame.size.width, (int)frame.size.height);
+        self.client->SetViewSize((int)viewFrame.size.width,
+                                 (int)viewFrame.size.height);
       }
 
       // store the script values
@@ -7635,10 +7679,10 @@ private:
       // events hit bun then get passed to the parent webview which is still in
       // the middle of a CreateBrowserSync and fails to call
       // self.browser->GetMainFrame()->ExecuteJavascript.
-      NSLog(@"DEBUG CEF: Creating browser, OSR mode: %@, view size: %dx%d, "
+      debugLog(@"DEBUG CEF: Creating browser, OSR mode: %@, view size: %dx%d, "
             @"sandbox: %@",
-            self.isOSRMode ? @"YES" : @"NO", (int)frame.size.width,
-            (int)frame.size.height, sandbox ? @"YES" : @"NO");
+            self.isOSRMode ? @"YES" : @"NO", (int)viewFrame.size.width,
+            (int)viewFrame.size.height, sandbox ? @"YES" : @"NO");
 
       // Pass sandbox flag to renderer process via extra_info
       CefRefPtr<CefDictionaryValue> extra_info = CefDictionaryValue::Create();
@@ -7647,7 +7691,7 @@ private:
       self.browser = CefBrowserHost::CreateBrowserSync(
           window_info, self.client, CefString("about:blank"), browserSettings,
           extra_info, requestContext);
-      NSLog(@"DEBUG CEF: Browser created successfully");
+      debugLog(@"DEBUG CEF: Browser created successfully");
 
       if (self.browser) {
         if (self.requestedPageZoom > 0) {
@@ -7659,7 +7703,7 @@ private:
           std::lock_guard<std::mutex> lock(browserMapMutex);
           browserToWebviewMap[browserId] = self.webviewId;
         }
-        NSLog(@"DEBUG CEF Mapping: Registered browser %d -> webview %u",
+        debugLog(@"DEBUG CEF Mapping: Registered browser %d -> webview %u",
               browserId, self.webviewId);
 
         if (self.isOSRMode) {
@@ -7669,7 +7713,7 @@ private:
           CefRefPtr<CefBrowser> *browserPtr =
               new CefRefPtr<CefBrowser>(self.browser);
           [self.osrView setCefBrowser:browserPtr];
-          NSLog(@"DEBUG CEF OSR: Browser created in OSR mode for transparent "
+          debugLog(@"DEBUG CEF OSR: Browser created in OSR mode for transparent "
                 @"window");
         } else {
           // In windowed mode, get the native view handle
@@ -8020,6 +8064,15 @@ private:
 }
 @end
 
+// AppKit accepts a hidden menu bar only together with a hidden Dock, and shows
+// both again while another app is active.
+static void setMenuBarAndDockHidden(BOOL hidden) {
+  const NSApplicationPresentationOptions options =
+      NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar;
+  if (hidden) NSApp.presentationOptions |= options;
+  else NSApp.presentationOptions &= ~options;
+}
+
 @implementation WindowDelegate
 - (void)requestFullscreen:(BOOL)fullscreen forWindow:(NSWindow *)window {
   traceFullscreenState("request", self, window, (int)fullscreen);
@@ -8031,6 +8084,11 @@ private:
   }
   BOOL current = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
   if (current != fullscreen) {
+    if (fullscreen) {
+      // Native fullscreen needs the window's own style and frame to return to.
+      self.hasPendingBorderlessTarget = NO;
+      [self applyBorderless:NO toWindow:window];
+    }
     traceFullscreenState("toggle-before", self, window, (int)fullscreen);
     [window toggleFullScreen:nil];
     traceFullscreenState("toggle-return", self, window, (int)fullscreen);
@@ -8048,10 +8106,60 @@ private:
     self.fullscreenTransitioning = NO;
     if (self.hasPendingFullscreenTarget) {
       BOOL target = self.pendingFullscreenTarget;
+      BOOL current = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
       self.hasPendingFullscreenTarget = NO;
       [self requestFullscreen:target forWindow:window];
+      // The end of that transition comes back here.
+      if (current != target) return;
+    }
+    if (self.hasPendingBorderlessTarget) {
+      BOOL target = self.pendingBorderlessTarget;
+      self.hasPendingBorderlessTarget = NO;
+      [self requestBorderless:target forWindow:window];
     }
   });
+}
+// A borderless window covers its whole screen without a Space of its own.
+- (void)requestBorderless:(BOOL)borderless forWindow:(NSWindow *)window {
+  BOOL fullscreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+  // The style must not change while the window is in native fullscreen or on
+  // its way there or back. `finishFullscreenTransitionForWindow` returns here.
+  if (self.fullscreenTransitioning || (fullscreen && borderless)) {
+    self.hasPendingBorderlessTarget = YES;
+    self.pendingBorderlessTarget = borderless;
+    if (borderless) [self requestFullscreen:NO forWindow:window];
+    return;
+  }
+  [self applyBorderless:borderless toWindow:window];
+}
+- (void)applyBorderless:(BOOL)borderless toWindow:(NSWindow *)window {
+  if (self.borderless == borderless) return;
+  self.borderless = borderless;
+  NSResponder *responder = window.firstResponder;
+  NSString *title = window.title;
+  BOOL wasKey = window.isKeyWindow;
+  if (borderless) {
+    self.frameBeforeBorderless = window.frame;
+    self.styleBeforeBorderless = window.styleMask;
+    setMenuBarAndDockHidden(YES);
+    // The title bar goes first, because AppKit keeps a titled window below the
+    // menu bar.
+    window.styleMask &= ~(NSWindowStyleMaskTitled | NSWindowStyleMaskResizable);
+    [window setFrame:(window.screen ?: NSScreen.mainScreen).frame display:YES];
+  } else {
+    setMenuBarAndDockHidden(NO);
+    window.styleMask = self.styleBeforeBorderless;
+    window.title = title;
+    [window setFrame:self.frameBeforeBorderless display:YES];
+  }
+  // The content can change its size without a resize of the window.
+  [self refitContentViewsForWindow:window];
+  // A new style replaces the window's frame view, which drops the focus.
+  if ([responder isKindOfClass:[NSView class]] &&
+      ((NSView *)responder).window == window) {
+    [window makeFirstResponder:responder];
+  }
+  if (wasKey) [window makeKeyAndOrderFront:nil];
 }
 - (void)windowWillEnterFullScreen:(NSNotification *)notification {
   self.fullscreenTransitioning = YES;
@@ -8065,11 +8173,13 @@ private:
   traceFullscreenState("failed-enter", self, window);
   self.fullscreenTransitioning = NO;
   self.hasPendingFullscreenTarget = NO;
+  self.hasPendingBorderlessTarget = NO;
 }
 - (void)windowDidFailToExitFullScreen:(NSWindow *)window {
   traceFullscreenState("failed-exit", self, window);
   self.fullscreenTransitioning = NO;
   self.hasPendingFullscreenTarget = NO;
+  self.hasPendingBorderlessTarget = NO;
 }
 - (BOOL)windowShouldClose:(NSWindow *)sender {
   if (self.shouldCloseHandler) {
@@ -8081,7 +8191,9 @@ private:
 - (void)windowWillClose:(NSNotification *)notification {
   traceFullscreenState("will-close", self, notification.object);
   self.hasPendingFullscreenTarget = NO;
+  self.hasPendingBorderlessTarget = NO;
   NSWindow *window = [notification object];
+  if (self.borderless) setMenuBarAndDockHidden(NO);
   if (self.closeHandler) {
     self.closeHandler(self.windowId);
   }
@@ -8093,6 +8205,10 @@ private:
   electrobunRefitWindowViews(window, containerView.abstractViews);
 }
 - (void)windowDidChangeScreen:(NSNotification *)notification {
+  NSWindow *window = notification.object;
+  if (self.borderless && window.screen) {
+    [window setFrame:window.screen.frame display:YES];
+  }
   [self refitContentViewsForWindow:notification.object];
 }
 - (void)windowDidChangeBackingProperties:(NSNotification *)notification {
@@ -8529,7 +8645,7 @@ extern "C" void loadURLInWebView(AbstractView *abstractView,
     return;
   }
 
-  NSLog(@"DEBUG loadURLInWebView: webview %u loading URL: %s",
+  debugLog(@"DEBUG loadURLInWebView: webview %u loading URL: %s",
         abstractView.webviewId, urlString);
   [abstractView loadURL:urlString];
 }
@@ -8548,7 +8664,7 @@ extern "C" void loadHTMLInWebView(AbstractView *abstractView,
     return;
   }
 
-  NSLog(@"DEBUG loadHTMLInWebView: webview %u loading HTML content",
+  debugLog(@"DEBUG loadHTMLInWebView: webview %u loading HTML content",
         abstractView.webviewId);
   [abstractView loadHTML:htmlString];
 }
@@ -9469,6 +9585,13 @@ extern "C" bool isWindowMaximized(NSWindow *window) {
   });
 }
 
+extern "C" void setWindowBorderless(NSWindow *window, bool borderless) {
+  runOnMainThreadSyncVoid(^{
+    [(WindowDelegate *)window.delegate requestBorderless:borderless
+                                               forWindow:window];
+  });
+}
+
 extern "C" void setWindowFullScreen(NSWindow *window, bool fullScreen) {
   if (fullscreenDebugEnabled()) {
     NSLog(@"[electrobun fullscreen] t=%.6f event=api-request window=%p "
@@ -9793,6 +9916,12 @@ extern "C" void setNotificationHandler(NotificationEventHandler handler) {
       // The native core copies this borrowed string before an async JS callback.
       handler(json.UTF8String);
     };
+  });
+}
+
+extern "C" void requestNotificationPermission() {
+  runOnMainThreadAsyncVoid(^{
+    if (!g_eventLoopStopping.load()) [getNotificationController() requestAuthorization];
   });
 }
 

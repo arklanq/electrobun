@@ -3480,6 +3480,13 @@ export fn setWindowFullScreen(window_id: u32, full_screen: bool) void {
     set_window_full_screen(window, full_screen);
 }
 
+export fn setWindowBorderless(window_id: u32, borderless: bool) void {
+    const SetWindowBorderlessFn = *const fn (WindowPtr, bool) callconv(.c) void;
+    const window = requireWindowPtr(window_id) orelse return;
+    const set_window_borderless = lookupNativeSymbol(SetWindowBorderlessFn, "setWindowBorderless") orelse return;
+    set_window_borderless(window, borderless);
+}
+
 export fn isWindowFullScreen(window_id: u32) bool {
     const IsWindowFullScreenFn = *const fn (WindowPtr) callconv(.c) bool;
     const window = lookupWindowPtr(window_id) orelse return false;
@@ -4609,6 +4616,13 @@ export fn showNotificationWithOptions(json: [*:0]const u8) bool {
     const ShowFn = *const fn ([*:0]const u8) callconv(.c) bool;
     const show = lookupOptionalNativeSymbol(ShowFn, "showNotificationWithOptions") orelse return false;
     return show(json);
+}
+
+/// Only macOS asks the user, so the symbol is missing elsewhere.
+export fn requestNotificationPermission() void {
+    const RequestFn = *const fn () callconv(.c) void;
+    const request = lookupOptionalNativeSymbol(RequestFn, "requestNotificationPermission") orelse return;
+    request();
 }
 
 const MenuCallbackDispatcher = *const fn (?StatusItemHandler, u32, [*:0]const u8) callconv(.c) void;

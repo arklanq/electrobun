@@ -1395,6 +1395,18 @@ public:
         return !shouldAllow;  // Return true to cancel navigation
     }
 
+    void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
+                                   TerminationStatus status, int error_code,
+                                   const CefString& error_string) override {
+        ::log("[CEF] The page's process ended: webview=" + std::to_string(webview_id_) +
+              " status=" + std::to_string(static_cast<int>(status)) +
+              " code=" + std::to_string(error_code) + " " + error_string.ToString());
+        if (webview_event_handler_) {
+            webview_event_handler_(webview_id_, _strdup("renderer-terminated"),
+                                   _strdup(std::to_string(static_cast<int>(status)).c_str()));
+        }
+    }
+
 private:
     IMPLEMENT_REFCOUNTING(ElectrobunRequestHandler);
 };
@@ -2939,6 +2951,13 @@ std::string getMimeTypeForFile(const std::string& path);
 void updateActiveWebviewForMousePosition(ContainerView* container, POINT mousePos);
 
 void log(const std::string& message) {
+    // Several lines for every file a page loads, so only on request.
+    static const bool debugEnabled = [] {
+        const char* value = getenv("ELECTROBUN_DEBUG_LOG");
+        return value && strcmp(value, "1") == 0;
+    }();
+    if (!debugEnabled && message.rfind("DEBUG", 0) == 0) return;
+
     // Get current time
     std::time_t now = std::time(0);
     std::string timeStr = std::ctime(&now);
@@ -13768,6 +13787,11 @@ ELECTROBUN_EXPORT void setWindowFullScreen(NSWindow *window, bool fullScreen) {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
         }
     });
+}
+
+// Full screen is already a window without borders over the whole screen here.
+ELECTROBUN_EXPORT void setWindowBorderless(NSWindow *window, bool borderless) {
+    setWindowFullScreen(window, borderless);
 }
 
 ELECTROBUN_EXPORT bool isWindowFullScreen(NSWindow *window) {

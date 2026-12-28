@@ -366,7 +366,8 @@ export class BrowserView<T extends RPCWithTransport = RPCWithTransport> {
 			| "download-started"
 			| "download-progress"
 			| "download-completed"
-			| "download-failed",
+			| "download-failed"
+			| "renderer-terminated",
 		handler: (event: unknown) => void,
 	) {
 		const specificName = `${name}-${this.id}`;
