@@ -12,7 +12,7 @@ docker build --quiet --platform linux/amd64 -t $name - <<'DOCKERFILE'
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 # The last two lines are what Chromium's library needs when the helper program is linked with it.
-RUN apt-get update -qq && apt-get install -y -qq build-essential cmake pkg-config curl bzip2 xz-utils unzip \
+RUN apt-get update -qq && apt-get install -y -qq build-essential cmake pkg-config curl bzip2 xz-utils unzip rsync \
   ca-certificates nodejs npm libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libpipewire-0.3-dev \
   librsvg2-dev fuse libfuse2t64 \
   libnss3 libasound2t64 libgbm1 libcups2t64 libxcomposite1 libxdamage1 libxrandr2 libxkbcommon0 \
