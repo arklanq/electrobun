@@ -11142,7 +11142,10 @@ void showNotification(const char* title, const char* body, const char* subtitle,
         return result;
     };
 
-    std::string command = "notify-send";
+    // The installed app's .desktop file has the name of the window's class. The
+    // desktop then shows the app's name and icon, and a click opens its window.
+    std::string command = "notify-send --app-name='" + escapeForShell(g_electrobunName) +
+        "' --hint='string:desktop-entry:" + escapeForShell(g_electrobunWindowClass) + "'";
 
     // Add urgency hint (low for silent notifications)
     if (silent) {
