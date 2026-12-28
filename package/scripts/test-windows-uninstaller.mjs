@@ -338,65 +338,48 @@ function automateInstallerUi(channel) {
 	resetChannel(channel);
 	const setup = setups.get(channel);
 	assert.ok(setup, "missing Setup fixture for " + channel);
+	// The window closes by itself after a success, so everything it showed is
+	// collected until the installer ends.
 	const script = `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class ElectrobunInstallerUiNative {
-    [DllImport("user32.dll", SetLastError = true)]
-    public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
-}
-'@
 $process = Start-Process -FilePath ${psLiteral(setup.path)} -WorkingDirectory ${psLiteral(dirname(setup.path))} -PassThru
+$null = $process.Handle
 try {
-    $pidCondition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
-        $process.Id)
-    $windowTypeCondition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Window)
-    $windowNameCondition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::NameProperty,
-        ${psLiteral(appName + " jest gotowe do gry")})
     $windowCondition = [System.Windows.Automation.AndCondition]::new(
-        $pidCondition,
-        $windowTypeCondition,
-        $windowNameCondition)
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
+            $process.Id),
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Window))
     $deadline = [DateTime]::UtcNow.AddSeconds(90)
-    $window = $null
-    $terminalNames = @()
-    while ([DateTime]::UtcNow -lt $deadline) {
-        $window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
-            [System.Windows.Automation.TreeScope]::Descendants,
-            $windowCondition)
-        if ($null -ne $window) {
-            $allElements = $window.FindAll(
+    $windowNames = [System.Collections.Generic.HashSet[string]]::new()
+    $elementNames = [System.Collections.Generic.HashSet[string]]::new()
+    while (-not $process.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+        try {
+            $window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
                 [System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.Condition]::TrueCondition)
-            $terminalNames = @($allElements | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
-            if ($terminalNames -contains ${psLiteral(appName + " jest gotowe do gry")}) { break }
+                $windowCondition)
+            if ($null -ne $window) {
+                $null = $windowNames.Add($window.Current.Name)
+                foreach ($element in $window.FindAll(
+                        [System.Windows.Automation.TreeScope]::Descendants,
+                        [System.Windows.Automation.Condition]::TrueCondition)) {
+                    if ($element.Current.Name) { $null = $elementNames.Add($element.Current.Name) }
+                }
+            }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            # The window closed while it was being read.
         }
-        Start-Sleep -Milliseconds 50
+        Start-Sleep -Milliseconds 20
     }
-    if ($null -eq $window) { throw 'Installer TaskDialog did not appear' }
-    if ($terminalNames -notcontains ${psLiteral(appName + " jest gotowe do gry")}) {
-        throw ('Installer did not reach its success state: ' + ($terminalNames -join ', '))
-    }
-    if ($terminalNames -notcontains 'Zamknij') { throw 'Installer Close action did not appear' }
-    $handle = [IntPtr]$window.Current.NativeWindowHandle
-    $windowName = $window.Current.Name
-    if ($handle -eq [IntPtr]::Zero) { throw 'Installer TaskDialog has no native handle' }
-    # TDM_CLICK_BUTTON activates the native Close button (ID 200).
-    $null = [ElectrobunInstallerUiNative]::SendMessage(
-        $handle, 0x0466, [IntPtr]200, [IntPtr]::Zero)
-    if (-not $process.WaitForExit(60000)) { throw 'Installer did not exit after Close' }
+    if (-not $process.HasExited) { throw 'Installer did not exit by itself after a success' }
     [ordered]@{
-        elementNames = $terminalNames
+        elementNames = @($elementNames)
         exitCode = $process.ExitCode
-        windowName = $windowName
+        windowNames = @($windowNames)
     } | ConvertTo-Json -Compress
 } finally {
     if (-not $process.HasExited) { $process.Kill() }
@@ -405,16 +388,17 @@ try {
 	const result = JSON.parse(output.split(/\r?\n/).at(-1));
 	console.log("Installer UI Automation: " + JSON.stringify(result));
 	assert.equal(result.exitCode, 0, "interactive installer exit code");
-	assert.equal(result.windowName, appName + " jest gotowe do gry", "installer window title");
-	assert.equal(
-		result.elementNames.includes(appName + " jest gotowe do gry"),
-		true,
-		"installer success instruction",
+	assert.ok(
+		result.windowNames.includes("Instalujemy " + appName),
+		"installer window title",
 	);
-	assert.equal(
+	assert.ok(
+		result.elementNames.includes("Instalujemy " + appName),
+		"installer main instruction",
+	);
+	assert.ok(
 		result.elementNames.includes("Zamknij"),
-		true,
-		"installer terminal Close action",
+		"installer Close action",
 	);
 	return assertInstalled(channel, setup);
 }
