@@ -108,16 +108,20 @@ static void set_installer_progress_mode(HWND window, int marquee) {
 }
 
 /* The application's own icon, which the build puts into this executable. */
-static HICON application_icon(int size) {
-    wchar_t path[MAX_PATH * 4];
+static HICON program_icon(const wchar_t *path, int size) {
     HICON icon = NULL;
-    const DWORD length =
-        GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
-    if (length == 0 || length == ARRAYSIZE(path)) return NULL;
     if (SHDefExtractIconW(path, 0, 0, &icon, NULL, (UINT)size) != S_OK) {
         return NULL;
     }
     return icon;
+}
+
+static HICON application_icon(int size) {
+    wchar_t path[MAX_PATH * 4];
+    const DWORD length =
+        GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
+    if (length == 0 || length == ARRAYSIZE(path)) return NULL;
+    return program_icon(path, size);
 }
 
 static HRESULT CALLBACK installer_task_dialog_callback(
@@ -505,7 +509,11 @@ enum {
     FINISH_FOOTER_HEIGHT = 42,
 };
 
+/* Sent once the window is on the screen. */
+enum { FINISH_SHOWN = WM_APP };
+
 typedef struct FinishWindow {
+    HWND progress;
     const wchar_t *app_name;
     const wchar_t *heading;
     HICON icon;
@@ -554,7 +562,7 @@ static void open_finish_window(FinishWindow *finish, HWND window) {
     NONCLIENTMETRICSW metrics = {0};
     LOGFONTW heading_font;
     RECT frame = {0};
-    RECT work_area = {0};
+    RECT around = {0};
     HWND play;
 
     finish->dpi = (int)GetDpiForWindow(window);
@@ -582,12 +590,14 @@ static void open_finish_window(FinishWindow *finish, HWND window) {
         FALSE,
         (DWORD)GetWindowLongPtrW(window, GWL_EXSTYLE),
         (UINT)finish->dpi);
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work_area, 0);
+    if (!GetWindowRect(finish->progress, &around)) {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &around, 0);
+    }
     SetWindowPos(
         window,
         NULL,
-        (work_area.left + work_area.right - (frame.right - frame.left)) / 2,
-        (work_area.top + work_area.bottom - (frame.bottom - frame.top)) / 2,
+        (around.left + around.right - (frame.right - frame.left)) / 2,
+        (around.top + around.bottom - (frame.bottom - frame.top)) / 2,
         frame.right - frame.left,
         frame.bottom - frame.top,
         SWP_NOZORDER);
@@ -609,6 +619,7 @@ static void open_finish_window(FinishWindow *finish, HWND window) {
         FINISH_WIDTH - 12 - 84, FINISH_BODY_HEIGHT + 9, 84, 24);
     SendMessageW(window, DM_SETDEFID, IDOK, 0);
     SetFocus(play);
+    PostMessageW(window, FINISH_SHOWN, 0, 0);
 }
 
 static void paint_finish_window(const FinishWindow *finish, HWND window) {
@@ -667,6 +678,13 @@ static INT_PTR CALLBACK finish_window_procedure(
             open_finish_window((FinishWindow *)lparam, window);
             /* The focus is set above. */
             return FALSE;
+        case FINISH_SHOWN:
+            /* Windows lets only a program that has the focus pass it on. */
+            if (GetForegroundWindow() == finish->progress) {
+                SetForegroundWindow(window);
+            }
+            ShowWindowAsync(finish->progress, SW_HIDE);
+            return TRUE;
         case WM_PAINT:
             paint_finish_window(finish, window);
             return TRUE;
@@ -694,9 +712,11 @@ static INT_PTR CALLBACK finish_window_procedure(
     }
 }
 
-/* Returns the FINISH_ values the user chose. Closing the window creates the
-   shortcuts too, only without starting the application. */
+/* Takes the place of the progress window, which is still open. Returns the
+   FINISH_ values the user chose. Closing the window creates the shortcuts too,
+   only without starting the application. */
 int electrobun_windows_installer_ui_finish(
+    void *opaque_ui,
     const wchar_t *app_name,
     const wchar_t *heading) {
     static const int everything =
@@ -712,6 +732,7 @@ int electrobun_windows_installer_ui_finish(
     INT_PTR choice;
 
     if (installer_ui_autoclose_enabled()) return everything;
+    finish.progress = installer_ui_window((ElectrobunInstallerUi *)opaque_ui);
     template.header.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     template.header.dwExtendedStyle = WS_EX_APPWINDOW;
     finish.app_name = app_name;
@@ -865,8 +886,34 @@ enum {
     ELECTROBUN_BUTTON_APP_AND_DATA = 101,
 };
 
+typedef struct UninstallIcons {
+    HICON small_icon;
+    HICON large_icon;
+} UninstallIcons;
+
+static HRESULT CALLBACK uninstall_task_dialog_callback(
+    HWND window,
+    UINT notification,
+    WPARAM wparam,
+    LPARAM lparam,
+    LONG_PTR callback_data) {
+    const UninstallIcons *icons = (const UninstallIcons *)callback_data;
+    (void)wparam;
+    (void)lparam;
+
+    if (notification == TDN_CREATED) {
+        SendMessageW(
+            window, WM_SETICON, (WPARAM)ICON_SMALL, (LPARAM)icons->small_icon);
+        SendMessageW(
+            window, WM_SETICON, (WPARAM)ICON_BIG, (LPARAM)icons->large_icon);
+    }
+    return S_OK;
+}
+
+/* The uninstaller has no icon of its own, so it shows the one of `program`. */
 static int show_windows_uninstall_prompt(
     const wchar_t *app_name,
+    const wchar_t *program,
     const wchar_t *message) {
     static const wchar_t title_prefix[] = L"Odinstalować ";
     static const wchar_t title_suffix[] = L"?";
@@ -909,11 +956,25 @@ static int show_windows_uninstall_prompt(
         {IDCANCEL, L"Anuluj"},
     };
     TASKDIALOGCONFIG config = {0};
+    UninstallIcons icons = {0};
     int pressed_button = IDCANCEL;
 
     config.cbSize = sizeof(config);
     config.hInstance = GetModuleHandleW(NULL);
     config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT;
+    if (program != NULL) {
+        const UINT dpi = GetDpiForSystem();
+        icons.small_icon =
+            program_icon(program, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+        icons.large_icon =
+            program_icon(program, GetSystemMetricsForDpi(SM_CXICON, dpi));
+    }
+    if (icons.large_icon != NULL) {
+        config.dwFlags |= TDF_USE_HICON_MAIN;
+        config.hMainIcon = icons.large_icon;
+    }
+    config.pfCallback = uninstall_task_dialog_callback;
+    config.lpCallbackData = (LONG_PTR)&icons;
     /* Keep the title-bar label compact; the requested prompt title belongs in
        Task Dialog's main-instruction area, matching NSAlert.messageText. */
     config.pszWindowTitle = app_name;
@@ -926,6 +987,8 @@ static int show_windows_uninstall_prompt(
     const HRESULT result =
         TaskDialogIndirect(&config, &pressed_button, NULL, NULL);
     HeapFree(GetProcessHeap(), 0, title);
+    if (icons.small_icon != NULL) DestroyIcon(icons.small_icon);
+    if (icons.large_icon != NULL) DestroyIcon(icons.large_icon);
 
     if (FAILED(result)) {
         return ELECTROBUN_UNINSTALL_CANCEL;
@@ -939,13 +1002,15 @@ static int show_windows_uninstall_prompt(
     return ELECTROBUN_UNINSTALL_CANCEL;
 }
 
-int electrobun_show_windows_uninstall_prompt(const wchar_t *app_name) {
+int electrobun_show_windows_uninstall_prompt(
+    const wchar_t *app_name,
+    const wchar_t *program) {
     static const wchar_t message[] = L"Możesz zostawić swoje dane.";
-    return show_windows_uninstall_prompt(app_name, message);
+    return show_windows_uninstall_prompt(app_name, program, message);
 }
 
 int electrobun_preview_windows_uninstall_prompt(const wchar_t *app_name) {
     static const wchar_t message[] =
         L"UI preview only; no files will be removed.";
-    return show_windows_uninstall_prompt(app_name, message);
+    return show_windows_uninstall_prompt(app_name, NULL, message);
 }

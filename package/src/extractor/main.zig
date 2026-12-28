@@ -272,7 +272,7 @@ const windows_uninstall_sync = if (builtin.os.tag == .windows) struct {
 } else struct {};
 
 const windows_uninstall_ui = if (builtin.os.tag == .windows) struct {
-    extern fn electrobun_show_windows_uninstall_prompt(app_name: [*:0]const u16) callconv(.c) c_int;
+    extern fn electrobun_show_windows_uninstall_prompt(app_name: [*:0]const u16, program: [*:0]const u16) callconv(.c) c_int;
     extern fn electrobun_preview_windows_uninstall_prompt(app_name: [*:0]const u16) callconv(.c) c_int;
     extern fn electrobun_atomic_copy_windows_manager(
         source_path: [*:0]const u16,
@@ -300,7 +300,7 @@ const windows_installer_ui = if (builtin.os.tag == .windows) struct {
         message: [*:0]const u16,
     ) callconv(.c) void;
     extern fn electrobun_windows_installer_ui_close(ui: *anyopaque) callconv(.c) void;
-    extern fn electrobun_windows_installer_ui_finish(app_name: [*:0]const u16, heading: [*:0]const u16) callconv(.c) c_int;
+    extern fn electrobun_windows_installer_ui_finish(ui: *anyopaque, app_name: [*:0]const u16, heading: [*:0]const u16) callconv(.c) c_int;
     extern fn electrobun_windows_create_shortcut(
         shortcut: [*:0]const u16,
         target: [*:0]const u16,
@@ -1483,8 +1483,9 @@ fn extractAdjacentArchive(
         progress.complete(false, installErrorMessage(err));
         return err;
     };
+    const launches = installed and try finishInstallation(allocator, app_dir, metadata, &progress);
     progress.complete(true, "");
-    if (installed and try finishInstallation(allocator, app_dir, metadata, &progress)) launchInstalledApp(allocator, app_dir);
+    if (launches) launchInstalledApp(allocator, app_dir);
     return installed;
 }
 
@@ -1639,8 +1640,9 @@ fn extractFromSelf(allocator: std.mem.Allocator) !bool {
         progress.complete(false, installErrorMessage(err));
         return err;
     };
+    const launches = installed and try finishInstallation(allocator, app_dir, safe_metadata, &progress);
     progress.complete(true, "");
-    if (installed and try finishInstallation(allocator, app_dir, safe_metadata, &progress)) launchInstalledApp(allocator, app_dir);
+    if (launches) launchInstalledApp(allocator, app_dir);
     return installed;
 }
 
@@ -3253,7 +3255,7 @@ fn finishInstallation(allocator: std.mem.Allocator, app_dir: []const u8, metadat
     const name_w = try std.unicode.wtf8ToWtf16LeAllocZ(allocator, metadata.name);
     defer allocator.free(name_w);
     // The FINISH_ values of windows_uninstall_prompt.c.
-    const choice = windows_installer_ui.electrobun_windows_installer_ui_finish(name_w.ptr, heading_w.ptr);
+    const choice = windows_installer_ui.electrobun_windows_installer_ui_finish(progress.native_handle.?, name_w.ptr, heading_w.ptr);
     createWindowsShortcuts(allocator, app_dir, metadata, .{
         .desktop = choice & 1 != 0,
         .start_menu = choice & 2 != 0,
@@ -5564,7 +5566,11 @@ fn uninstallWindows(
     const mode: WindowsUninstallMode = requested_mode orelse blk: {
         const name_w = try std.unicode.wtf8ToWtf16LeAllocZ(allocator, manifest.name);
         defer allocator.free(name_w);
-        break :blk switch (windows_uninstall_ui.electrobun_show_windows_uninstall_prompt(name_w.ptr)) {
+        const program = try std.fs.path.join(allocator, &.{ invocation.base_dir, "app", "bin", "launcher.exe" });
+        defer allocator.free(program);
+        const program_w = try std.unicode.wtf8ToWtf16LeAllocZ(allocator, program);
+        defer allocator.free(program_w);
+        break :blk switch (windows_uninstall_ui.electrobun_show_windows_uninstall_prompt(name_w.ptr, program_w.ptr)) {
             1 => .app,
             2 => .app_and_data,
             else => return,
