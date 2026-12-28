@@ -204,8 +204,10 @@ void electrobun_macos_installer_ui_complete(
         [ui.panel makeFirstResponder:ui.closeButton];
         electrobun_pump_installer_events([NSDate date]);
 
+        // After a success the application itself is the answer, so only a
+        // failure waits for the user.
         const char *autoclose = getenv("ELECTROBUN_INSTALLER_UI_AUTOCLOSE");
-        if (autoclose != NULL && strcmp(autoclose, "1") == 0) {
+        if (succeeded || (autoclose != NULL && strcmp(autoclose, "1") == 0)) {
             [ui dismiss:nil];
             return;
         }

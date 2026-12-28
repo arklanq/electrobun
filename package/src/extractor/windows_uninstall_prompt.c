@@ -356,7 +356,9 @@ void electrobun_windows_installer_ui_complete(
             TDM_ENABLE_BUTTON,
             (WPARAM)ELECTROBUN_INSTALLER_CLOSE_BUTTON,
             (LPARAM)TRUE);
-        if (ui->autoclose) {
+        /* After a success the application itself is the answer, so only a
+           failure waits for the user. */
+        if (succeeded || ui->autoclose) {
             SendMessageW(
                 window,
                 TDM_CLICK_BUTTON,
