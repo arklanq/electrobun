@@ -332,6 +332,8 @@ const AppMetadata = struct {
     name: []const u8,
     channel: []const u8,
     hash: ?[]const u8 = null,
+    /// XXH64 of the compressed archive as 16 hexadecimal digits.
+    archiveXxh64: ?[]const u8 = null,
     install_root_name: ?[]const u8 = null,
     showProgress: bool = true,
 };
@@ -514,6 +516,7 @@ const EmbeddedMetadataJson = struct {
     name: []const u8,
     channel: []const u8,
     hash: ?[]const u8 = null,
+    archiveXxh64: ?[]const u8 = null,
     showProgress: bool = true,
 };
 
@@ -1295,6 +1298,7 @@ fn installErrorMessage(err: anyerror) []const u8 {
     return switch (err) {
         error.InstallationAlreadyInProgress => "Gra już się instaluje. Poczekaj, aż skończy.",
         error.AccessDenied, error.FileBusy, error.PermissionDenied => "Gra jest jeszcze włączona. Zamknij ją i spróbuj ponownie.",
+        error.DamagedInstaller => DAMAGED_PACKAGE_MESSAGE,
         else => "",
     };
 }
@@ -1564,6 +1568,7 @@ fn extractFromSelf(allocator: std.mem.Allocator) !bool {
         .name = metadata.name,
         .channel = metadata.channel,
         .hash = backup_hash,
+        .archiveXxh64 = metadata.archiveXxh64,
         .showProgress = metadata.showProgress,
     };
     if (builtin.os.tag == .windows and
@@ -1588,6 +1593,7 @@ fn extractFromSelf(allocator: std.mem.Allocator) !bool {
         if (metadata.hash) |hash| {
             allocator.free(hash);
         }
+        if (metadata.archiveXxh64) |hash| allocator.free(hash);
     }
 
     // Build application support directory path
@@ -1719,6 +1725,8 @@ fn extractAndInstall(
     }
     // Linux would replace the files of a running application, and the start after the installation would show the old one.
     if (builtin.os.tag == .linux and try linuxAppIsRunning(allocator, app_dir)) return error.FileBusy;
+
+    if (metadata.archiveXxh64) |expected| try verifyInstallArchive(archive_source, expected);
 
     // Get exe path for shortcuts
     const exe_path = try std.process.executablePathAlloc(g_io, allocator);
@@ -1928,6 +1936,24 @@ fn retainedRecipePath(
     return std.fs.path.join(allocator, &.{ extraction_dir, file_name });
 }
 
+/// Neither the decoder nor the tar's own checksums notice every changed byte, so a damaged archive is refused before
+/// anything of it is unpacked.
+fn verifyInstallArchive(archive_source: InstallArchiveSource, expected: []const u8) !void {
+    const file = try std.Io.Dir.cwd().openFile(g_io, archive_source.path, .{ .follow_symlinks = false });
+    defer file.close(g_io);
+    var reader = file.reader(g_io, &.{});
+    try reader.seekTo(archive_source.offset);
+    var hasher: std.hash.XxHash64 = .init(0);
+    var buffer: [64 * 1024]u8 = undefined;
+    while (true) {
+        const count = try reader.interface.readSliceShort(&buffer);
+        hasher.update(buffer[0..count]);
+        if (count < buffer.len) break;
+    }
+    const actual = std.fmt.bytesToHex(std.mem.toBytes(std.mem.nativeToBig(u64, hasher.final())), .lower);
+    if (!std.mem.eql(u8, &actual, expected)) return error.DamagedInstaller;
+}
+
 fn extractInstallArchive(
     allocator: std.mem.Allocator,
     archive_source: InstallArchiveSource,
@@ -2073,6 +2099,36 @@ test "installer streams embedded and adjacent archives into an exact recipe with
         }
         try std.testing.expectEqual(@as(usize, 2), count);
     }
+}
+
+test "installer refuses an archive with a changed byte that unpacks without an error" {
+    const allocator = std.testing.allocator;
+    g_io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(g_io, ".", allocator);
+    defer allocator.free(root);
+    var archive = try installerRecipeTestArchive();
+    const checksum = std.fmt.bytesToHex(std.mem.toBytes(std.mem.nativeToBig(u64, std.hash.XxHash64.hash(0, &archive))), .lower);
+    const setup_path = try std.fs.path.join(allocator, &.{ root, "setup.exe" });
+    defer allocator.free(setup_path);
+    const source: InstallArchiveSource = .{ .path = setup_path, .offset = 7 };
+    try tmp.dir.writeFile(g_io, .{ .sub_path = "setup.exe", .data = "program" ++ &archive });
+    try verifyInstallArchive(source, &checksum);
+
+    // The first byte of the file "app.txt".
+    archive[10 + 512] = 'x';
+    try tmp.dir.writeFile(g_io, .{ .sub_path = "setup.exe", .data = "program" ++ &archive });
+    try tmp.dir.createDir(g_io, "stage", .default_dir);
+    const stage_path = try std.fs.path.join(allocator, &.{ root, "stage" });
+    defer allocator.free(stage_path);
+    try extractInstallArchive(allocator, source, stage_path, null, null);
+    try std.testing.expectError(error.DamagedInstaller, verifyInstallArchive(source, &checksum));
+
+    archive[10 + 512] = 'a';
+    try tmp.dir.writeFile(g_io, .{ .sub_path = "setup.exe", .data = "program" ++ archive[0 .. archive.len - 1] });
+    try std.testing.expectError(error.DamagedInstaller, verifyInstallArchive(source, &checksum));
+    try std.testing.expectEqualStrings(DAMAGED_PACKAGE_MESSAGE, installErrorMessage(error.DamagedInstaller));
 }
 
 test "installer does not retain a recipe for a truncated compressed archive" {
@@ -2522,6 +2578,7 @@ fn readEmbeddedMetadata(allocator: std.mem.Allocator, metadata_bytes: []const u8
         .name = try allocator.dupe(u8, parsed.value.name),
         .channel = try allocator.dupe(u8, parsed.value.channel),
         .hash = if (parsed.value.hash) |h| try allocator.dupe(u8, h) else null,
+        .archiveXxh64 = if (parsed.value.archiveXxh64) |h| try allocator.dupe(u8, h) else null,
         .showProgress = parsed.value.showProgress,
     };
 }
@@ -9738,8 +9795,10 @@ test "installer progress opt-out preserves legacy defaults and embedded metadata
     );
     try std.testing.expect(legacy.showProgress);
     const hidden = try readEmbeddedMetadata(allocator,
-        \\{"identifier":"dev.example.app","name":"Example App","channel":"canary","hash":"same-archive","showProgress":false}
+        \\{"identifier":"dev.example.app","name":"Example App","channel":"canary","hash":"same-archive","archiveXxh64":"0123456789abcdef","showProgress":false}
     );
+    try std.testing.expectEqualStrings("0123456789abcdef", hidden.archiveXxh64.?);
+    try std.testing.expect(legacy.archiveXxh64 == null);
     try std.testing.expect(!hidden.showProgress);
     try std.testing.expectEqualStrings(legacy.identifier, hidden.identifier);
     try std.testing.expectEqualStrings(legacy.hash.?, hidden.hash.?);
