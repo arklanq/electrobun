@@ -316,12 +316,8 @@ void electrobun_windows_installer_ui_set_progress(
     window = installer_ui_window(ui);
     if (window == NULL) return;
     if (percent > 100) percent = 100;
-    set_installer_progress_mode(window, 0);
-    SendMessageW(
-        window,
-        TDM_SET_PROGRESS_BAR_STATE,
-        (WPARAM)PBST_NORMAL,
-        0);
+    /* The phase has already chosen this kind of bar. Choosing it again would
+       start the bar from zero with every percent. */
     SendMessageW(
         window, TDM_SET_PROGRESS_BAR_POS, (WPARAM)percent, 0);
 }

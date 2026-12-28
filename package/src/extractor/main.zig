@@ -1450,7 +1450,7 @@ fn extractAdjacentArchive(
             defer install_lock.release();
             break :install extractAndInstall(
                 allocator,
-                .{ .file = archive_path },
+                .{ .path = archive_path },
                 metadata,
                 self_extraction_dir,
                 app_dir,
@@ -1460,7 +1460,7 @@ fn extractAdjacentArchive(
 
         break :install extractAndInstall(
             allocator,
-            .{ .file = archive_path },
+            .{ .path = archive_path },
             metadata,
             self_extraction_dir,
             app_dir,
@@ -1522,10 +1522,16 @@ fn extractFromSelf(allocator: std.mem.Allocator) !bool {
     // Fall back to embedded archive approach (for Linux or if adjacent files not found on Windows).
     // Marker literals can occur more than once in a Zig executable depending on
     // target and optimization mode, so select a pair by its bounded metadata shape.
-    const search_buffer = try std.Io.Dir.cwd().readFileAlloc(g_io, exe_path, allocator, .unlimited);
+    // They stand right after the executable, so its archive, hundreds of megabytes, stays on the disk.
+    const search_buffer = try allocator.alloc(u8, 16 * 1024 * 1024);
     defer allocator.free(search_buffer);
+    const search_length = length: {
+        const file = try std.Io.Dir.cwd().openFile(g_io, exe_path, .{});
+        defer file.close(g_io);
+        break :length try file.readPositionalAll(g_io, search_buffer, 0);
+    };
 
-    const embedded = (try findEmbeddedMetadata(allocator, search_buffer)) orelse {
+    const embedded = (try findEmbeddedMetadata(allocator, search_buffer[0..search_length])) orelse {
         std.debug.print("DEBUG: No metadata marker found at all\n", .{});
         return false;
     };
@@ -1590,7 +1596,7 @@ fn extractFromSelf(allocator: std.mem.Allocator) !bool {
     std.debug.print("Extracting to: {s}\n", .{self_extraction_dir});
 
     // Archive runs from just past the marker to the end of the file
-    const compressed_data = search_buffer[archive_offset + ARCHIVE_MARKER.len ..];
+    const archive_source: InstallArchiveSource = .{ .path = exe_path, .offset = archive_offset + ARCHIVE_MARKER.len };
 
     // Serialize the complete Windows install against uninstall and deferred
     // cleanup. This prevents an uninstall that is already running from
@@ -1601,7 +1607,7 @@ fn extractFromSelf(allocator: std.mem.Allocator) !bool {
             defer install_lock.release();
             break :install extractAndInstall(
                 allocator,
-                .{ .memory = compressed_data },
+                archive_source,
                 safe_metadata,
                 self_extraction_dir,
                 app_dir,
@@ -1610,7 +1616,7 @@ fn extractFromSelf(allocator: std.mem.Allocator) !bool {
         }
         break :install extractAndInstall(
             allocator,
-            .{ .memory = compressed_data },
+            archive_source,
             safe_metadata,
             self_extraction_dir,
             app_dir,
@@ -1657,9 +1663,10 @@ fn findEmbeddedMetadata(allocator: std.mem.Allocator, contents: []const u8) !?Em
     return null;
 }
 
-const InstallArchiveSource = union(enum) {
-    memory: []const u8,
-    file: []const u8,
+/// The archive runs from `offset` to the end of the file.
+const InstallArchiveSource = struct {
+    path: []const u8,
+    offset: u64 = 0,
 };
 
 fn prepareNormalInstallChannel(allocator: std.mem.Allocator, app_dir: []const u8) !std.Io.Dir {
@@ -1685,6 +1692,16 @@ fn extractAndInstall(
     defer channel_dir.close(g_io);
     const lifecycle_lock = try headless_backend.acquireLifecycleLock(g_io, channel_dir);
     defer lifecycle_lock.close(g_io);
+
+    // Windows does not move the folder of a running application. Find that out now, not after everything is unpacked.
+    if (builtin.os.tag == .windows and try extractionPathExists(app_dir)) {
+        const probe_dir = try std.fmt.allocPrint(allocator, "{s}.previous", .{app_dir});
+        defer allocator.free(probe_dir);
+        if (!try extractionPathExists(probe_dir)) {
+            try std.Io.Dir.cwd().rename(app_dir, std.Io.Dir.cwd(), probe_dir, g_io);
+            try std.Io.Dir.cwd().rename(probe_dir, std.Io.Dir.cwd(), app_dir, g_io);
+        }
+    }
 
     // Get exe path for shortcuts
     const exe_path = try std.process.executablePathAlloc(g_io, allocator);
@@ -1900,21 +1917,14 @@ fn extractInstallArchive(
     hash: ?[]const u8,
     progress: ?*ProgressIndicator,
 ) !void {
-    switch (archive_source) {
-        .memory => |compressed_data| {
-            var reader: std.Io.Reader = .fixed(compressed_data);
-            try extractInstallArchiveReader(allocator, &reader, compressed_data.len, staging_dir, hash, progress);
-        },
-        .file => |archive_path| {
-            const file = try std.Io.Dir.cwd().openFile(g_io, archive_path, .{ .follow_symlinks = false });
-            defer file.close(g_io);
-            const stat = try file.stat(g_io);
-            if (stat.kind != .file) return error.InvalidInstaller;
-            var buffer: [64 * 1024]u8 = undefined;
-            var reader = file.reader(g_io, &buffer);
-            try extractInstallArchiveReader(allocator, &reader.interface, stat.size, staging_dir, hash, progress);
-        },
-    }
+    const file = try std.Io.Dir.cwd().openFile(g_io, archive_source.path, .{ .follow_symlinks = false });
+    defer file.close(g_io);
+    const stat = try file.stat(g_io);
+    if (stat.kind != .file or stat.size < archive_source.offset) return error.InvalidInstaller;
+    var buffer: [64 * 1024]u8 = undefined;
+    var reader = file.reader(g_io, &buffer);
+    try reader.seekTo(archive_source.offset);
+    try extractInstallArchiveReader(allocator, &reader.interface, stat.size - archive_source.offset, staging_dir, hash, progress);
 }
 
 /// Passes the archive on and reports how much of it has been read.
@@ -2013,12 +2023,15 @@ test "installer streams embedded and adjacent archives into an exact recipe with
     try tmp.dir.writeFile(g_io, .{ .sub_path = "installer.tar.zst", .data = &archive });
     const archive_path = try std.fs.path.join(allocator, &.{ root, "installer.tar.zst" });
     defer allocator.free(archive_path);
+    try tmp.dir.writeFile(g_io, .{ .sub_path = "setup.exe", .data = "program" ++ &archive });
+    const embedded_path = try std.fs.path.join(allocator, &.{ root, "setup.exe" });
+    defer allocator.free(embedded_path);
     for ([_]bool{ true, false }) |embedded| {
         const stage_name = if (embedded) "embedded" else "adjacent";
         try tmp.dir.createDir(g_io, stage_name, .default_dir);
         const stage_path = try std.fs.path.join(allocator, &.{ root, stage_name });
         defer allocator.free(stage_path);
-        try extractInstallArchive(allocator, if (embedded) .{ .memory = &archive } else .{ .file = archive_path }, stage_path, "release-hash", null);
+        try extractInstallArchive(allocator, if (embedded) .{ .path = embedded_path, .offset = 7 } else .{ .path = archive_path }, stage_path, "release-hash", null);
         var stage = try tmp.dir.openDir(g_io, stage_name, .{ .iterate = true });
         defer stage.close(g_io);
         if (builtin.os.tag != .windows) {
@@ -2052,7 +2065,10 @@ test "installer does not retain a recipe for a truncated compressed archive" {
     const root = try tmp.dir.realPathFileAlloc(g_io, ".", allocator);
     defer allocator.free(root);
     const archive = try installerRecipeTestArchive();
-    if (extractInstallArchive(allocator, .{ .memory = archive[0 .. archive.len - 1] }, root, "release-hash", null)) |_| {
+    try tmp.dir.writeFile(g_io, .{ .sub_path = "installer.tar.zst", .data = archive[0 .. archive.len - 1] });
+    const archive_path = try std.fs.path.join(allocator, &.{ root, "installer.tar.zst" });
+    defer allocator.free(archive_path);
+    if (extractInstallArchive(allocator, .{ .path = archive_path }, root, "release-hash", null)) |_| {
         return error.TestExpectedError;
     } else |_| {}
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(g_io, "release-hash.recipe.json", .{}));
@@ -8759,7 +8775,7 @@ pub fn main(init: std.process.Init) !void {
 
     // Decompress directly into the private stage and record the exact archive
     // recipe there. No full uncompressed archive is retained beside the app.
-    try extractInstallArchive(allocator, .{ .file = compressedTarballPath }, SELF_EXTRACTION_STAGING_PATH, hashName, &macos_progress);
+    try extractInstallArchive(allocator, .{ .path = compressedTarballPath }, SELF_EXTRACTION_STAGING_PATH, hashName, &macos_progress);
 
     const untar_done = std.Io.Clock.now(.awake, g_io);
     std.debug.print("Time taken to decompress and extract: {} ns\n", .{startTime.durationTo(untar_done).toNanoseconds()});
