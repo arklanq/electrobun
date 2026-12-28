@@ -425,10 +425,13 @@ void electrobun_windows_installer_ui_close(void *opaque_ui) {
     free_installer_ui(ui);
 }
 
-/* Gives a shortcut the ID that its running application uses, so the taskbar and
-   the notifications treat them as one. Returns 0 on failure. */
-int electrobun_windows_shortcut_set_app_id(
+/* Writes a shortcut, over an older one with the same path. The running
+   application uses the same ID, so the taskbar and the notifications treat them
+   as one. Returns 0 on failure. */
+int electrobun_windows_create_shortcut(
     const wchar_t *shortcut_path,
+    const wchar_t *target_path,
+    const wchar_t *working_directory,
     const wchar_t *app_id) {
     /* PKEY_AppUserModel_ID */
     static const PROPERTYKEY app_id_key = {
@@ -449,12 +452,12 @@ int electrobun_windows_shortcut_set_app_id(
         &IID_IShellLinkW,
         (void **)&link);
 
+    if (SUCCEEDED(result)) result = IShellLinkW_SetPath(link, target_path);
     if (SUCCEEDED(result)) {
-        result = IShellLinkW_QueryInterface(
-            link, &IID_IPersistFile, (void **)&file);
+        result = IShellLinkW_SetWorkingDirectory(link, working_directory);
     }
     if (SUCCEEDED(result)) {
-        result = IPersistFile_Load(file, shortcut_path, STGM_READWRITE);
+        result = IShellLinkW_SetIconLocation(link, target_path, 0);
     }
     if (SUCCEEDED(result)) {
         result = IShellLinkW_QueryInterface(
@@ -468,6 +471,10 @@ int electrobun_windows_shortcut_set_app_id(
         result = IPropertyStore_SetValue(properties, &app_id_key, &value);
     }
     if (SUCCEEDED(result)) result = IPropertyStore_Commit(properties);
+    if (SUCCEEDED(result)) {
+        result = IShellLinkW_QueryInterface(
+            link, &IID_IPersistFile, (void **)&file);
+    }
     if (SUCCEEDED(result)) result = IPersistFile_Save(file, shortcut_path, TRUE);
 
     if (properties != NULL) IPropertyStore_Release(properties);
@@ -475,6 +482,253 @@ int electrobun_windows_shortcut_set_app_id(
     if (link != NULL) IShellLinkW_Release(link);
     if (SUCCEEDED(initialized)) CoUninitialize();
     return SUCCEEDED(result);
+}
+
+/* The last step of an installation: which shortcuts to create, and the button
+   that starts the application. It looks like the Task Dialog before it, which
+   can hold only one checkbox. */
+enum {
+    FINISH_DESKTOP = 1,
+    FINISH_START_MENU = 2,
+    FINISH_LAUNCH = 4,
+};
+
+/* Apart from IDOK and IDCANCEL, which close the window. */
+enum {
+    FINISH_DESKTOP_BOX = 100,
+    FINISH_START_MENU_BOX = 101,
+};
+
+enum {
+    FINISH_WIDTH = 366,
+    FINISH_BODY_HEIGHT = 112,
+    FINISH_FOOTER_HEIGHT = 42,
+};
+
+typedef struct FinishWindow {
+    const wchar_t *app_name;
+    const wchar_t *heading;
+    HICON icon;
+    HICON small_icon;
+    HFONT font;
+    HFONT heading_font;
+    HBRUSH footer_brush;
+    HWND desktop;
+    HWND start_menu;
+    int dpi;
+} FinishWindow;
+
+static int finish_scale(const FinishWindow *finish, int value) {
+    return MulDiv(value, finish->dpi, 96);
+}
+
+static HWND finish_control(
+    const FinishWindow *finish,
+    HWND window,
+    const wchar_t *type,
+    const wchar_t *text,
+    DWORD style,
+    int id,
+    int x,
+    int y,
+    int width,
+    int height) {
+    const HWND control = CreateWindowExW(
+        0,
+        type,
+        text,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
+        finish_scale(finish, x),
+        finish_scale(finish, y),
+        finish_scale(finish, width),
+        finish_scale(finish, height),
+        window,
+        (HMENU)(INT_PTR)id,
+        GetModuleHandleW(NULL),
+        NULL);
+    SendMessageW(control, WM_SETFONT, (WPARAM)finish->font, TRUE);
+    return control;
+}
+
+static void open_finish_window(FinishWindow *finish, HWND window) {
+    NONCLIENTMETRICSW metrics = {0};
+    LOGFONTW heading_font;
+    RECT frame = {0};
+    RECT work_area = {0};
+    HWND play;
+
+    finish->dpi = (int)GetDpiForWindow(window);
+    metrics.cbSize = sizeof(metrics);
+    SystemParametersInfoForDpi(
+        SPI_GETNONCLIENTMETRICS,
+        sizeof(metrics),
+        &metrics,
+        0,
+        (UINT)finish->dpi);
+    finish->font = CreateFontIndirectW(&metrics.lfMessageFont);
+    heading_font = metrics.lfMessageFont;
+    heading_font.lfHeight = -MulDiv(12, finish->dpi, 72);
+    finish->heading_font = CreateFontIndirectW(&heading_font);
+    finish->footer_brush = CreateSolidBrush(RGB(240, 240, 240));
+    finish->icon = application_icon(finish_scale(finish, 32));
+    finish->small_icon = application_icon(finish_scale(finish, 16));
+
+    frame.right = finish_scale(finish, FINISH_WIDTH);
+    frame.bottom =
+        finish_scale(finish, FINISH_BODY_HEIGHT + FINISH_FOOTER_HEIGHT);
+    AdjustWindowRectExForDpi(
+        &frame,
+        (DWORD)GetWindowLongPtrW(window, GWL_STYLE),
+        FALSE,
+        (DWORD)GetWindowLongPtrW(window, GWL_EXSTYLE),
+        (UINT)finish->dpi);
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work_area, 0);
+    SetWindowPos(
+        window,
+        NULL,
+        (work_area.left + work_area.right - (frame.right - frame.left)) / 2,
+        (work_area.top + work_area.bottom - (frame.bottom - frame.top)) / 2,
+        frame.right - frame.left,
+        frame.bottom - frame.top,
+        SWP_NOZORDER);
+    SetWindowTextW(window, finish->app_name);
+    SendMessageW(
+        window, WM_SETICON, (WPARAM)ICON_SMALL, (LPARAM)finish->small_icon);
+    SendMessageW(window, WM_SETICON, (WPARAM)ICON_BIG, (LPARAM)finish->icon);
+
+    finish->desktop = finish_control(
+        finish, window, L"BUTTON", L"Utwórz skrót na pulpicie",
+        BS_AUTOCHECKBOX, FINISH_DESKTOP_BOX, 51, 48, 300, 20);
+    finish->start_menu = finish_control(
+        finish, window, L"BUTTON", L"Utwórz skrót w menu Start",
+        BS_AUTOCHECKBOX, FINISH_START_MENU_BOX, 51, 74, 300, 20);
+    SendMessageW(finish->desktop, BM_SETCHECK, BST_CHECKED, 0);
+    SendMessageW(finish->start_menu, BM_SETCHECK, BST_CHECKED, 0);
+    play = finish_control(
+        finish, window, L"BUTTON", L"Zagraj", BS_DEFPUSHBUTTON, IDOK,
+        FINISH_WIDTH - 12 - 84, FINISH_BODY_HEIGHT + 9, 84, 24);
+    SendMessageW(window, DM_SETDEFID, IDOK, 0);
+    SetFocus(play);
+}
+
+static void paint_finish_window(const FinishWindow *finish, HWND window) {
+    PAINTSTRUCT paint;
+    const HDC context = BeginPaint(window, &paint);
+    RECT area;
+    RECT part;
+
+    GetClientRect(window, &area);
+    part = area;
+    part.bottom = finish_scale(finish, FINISH_BODY_HEIGHT);
+    FillRect(context, &part, (HBRUSH)GetStockObject(WHITE_BRUSH));
+    part.top = part.bottom;
+    part.bottom = area.bottom;
+    FillRect(context, &part, finish->footer_brush);
+    if (finish->icon != NULL) {
+        DrawIconEx(
+            context,
+            finish_scale(finish, 10),
+            finish_scale(finish, 10),
+            finish->icon,
+            finish_scale(finish, 32),
+            finish_scale(finish, 32),
+            0,
+            NULL,
+            DI_NORMAL);
+    }
+    part.left = finish_scale(finish, 51);
+    part.top = finish_scale(finish, 10);
+    part.right = area.right - finish_scale(finish, 10);
+    part.bottom = finish_scale(finish, 40);
+    SelectObject(context, finish->heading_font);
+    SetBkMode(context, TRANSPARENT);
+    SetTextColor(context, RGB(0, 51, 153));
+    DrawTextW(
+        context,
+        finish->heading,
+        -1,
+        &part,
+        DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    EndPaint(window, &paint);
+}
+
+static INT_PTR CALLBACK finish_window_procedure(
+    HWND window,
+    UINT message,
+    WPARAM wparam,
+    LPARAM lparam) {
+    FinishWindow *finish =
+        (FinishWindow *)GetWindowLongPtrW(window, DWLP_USER);
+    int choice;
+
+    switch (message) {
+        case WM_INITDIALOG:
+            SetWindowLongPtrW(window, DWLP_USER, lparam);
+            open_finish_window((FinishWindow *)lparam, window);
+            /* The focus is set above. */
+            return FALSE;
+        case WM_PAINT:
+            paint_finish_window(finish, window);
+            return TRUE;
+        case WM_CTLCOLORSTATIC:
+            return (INT_PTR)GetStockObject(WHITE_BRUSH);
+        case WM_CTLCOLORBTN:
+            return (INT_PTR)finish->footer_brush;
+        case WM_COMMAND:
+            if (LOWORD(wparam) != IDOK && LOWORD(wparam) != IDCANCEL) {
+                return FALSE;
+            }
+            choice = LOWORD(wparam) == IDOK ? FINISH_LAUNCH : 0;
+            if (SendMessageW(finish->desktop, BM_GETCHECK, 0, 0) ==
+                BST_CHECKED) {
+                choice |= FINISH_DESKTOP;
+            }
+            if (SendMessageW(finish->start_menu, BM_GETCHECK, 0, 0) ==
+                BST_CHECKED) {
+                choice |= FINISH_START_MENU;
+            }
+            EndDialog(window, choice);
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+/* Returns the FINISH_ values the user chose. Closing the window creates the
+   shortcuts too, only without starting the application. */
+int electrobun_windows_installer_ui_finish(
+    const wchar_t *app_name,
+    const wchar_t *heading) {
+    static const int everything =
+        FINISH_DESKTOP | FINISH_START_MENU | FINISH_LAUNCH;
+    /* An empty dialog; open_finish_window fills it. */
+    struct {
+        DLGTEMPLATE header;
+        WORD menu;
+        WORD window_class;
+        WORD title;
+    } template = {0};
+    FinishWindow finish = {0};
+    INT_PTR choice;
+
+    if (installer_ui_autoclose_enabled()) return everything;
+    template.header.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    template.header.dwExtendedStyle = WS_EX_APPWINDOW;
+    finish.app_name = app_name;
+    finish.heading = heading;
+    choice = DialogBoxIndirectParamW(
+        GetModuleHandleW(NULL),
+        &template.header,
+        NULL,
+        finish_window_procedure,
+        (LPARAM)&finish);
+    if (finish.font != NULL) DeleteObject(finish.font);
+    if (finish.heading_font != NULL) DeleteObject(finish.heading_font);
+    if (finish.footer_brush != NULL) DeleteObject(finish.footer_brush);
+    if (finish.icon != NULL) DestroyIcon(finish.icon);
+    if (finish.small_icon != NULL) DestroyIcon(finish.small_icon);
+    /* Without the window, install as if nothing had been changed in it. */
+    return choice < 0 ? everything : (int)choice;
 }
 
 static int build_temporary_manager_path(

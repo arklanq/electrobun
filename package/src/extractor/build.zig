@@ -73,6 +73,7 @@ pub fn build(b: *std.Build) void {
         exe.root_module.linkSystemLibrary("comctl32", .{});
         exe.root_module.linkSystemLibrary("shell32", .{});
         exe.root_module.linkSystemLibrary("ole32", .{});
+        exe.root_module.linkSystemLibrary("gdi32", .{});
         exe.root_module.linkSystemLibrary("uuid", .{});
 
         // Installers are user-facing GUI executables. The console subsystem
@@ -125,6 +126,7 @@ pub fn build(b: *std.Build) void {
         headless.root_module.linkSystemLibrary("comctl32", .{});
         headless.root_module.linkSystemLibrary("shell32", .{});
         headless.root_module.linkSystemLibrary("ole32", .{});
+        headless.root_module.linkSystemLibrary("gdi32", .{});
         headless.root_module.linkSystemLibrary("uuid", .{});
     }
     b.installArtifact(headless);
@@ -193,6 +195,7 @@ pub fn build(b: *std.Build) void {
         unit_tests.root_module.linkSystemLibrary("comctl32", .{});
         unit_tests.root_module.linkSystemLibrary("shell32", .{});
         unit_tests.root_module.linkSystemLibrary("ole32", .{});
+        unit_tests.root_module.linkSystemLibrary("gdi32", .{});
         unit_tests.root_module.linkSystemLibrary("uuid", .{});
     }
     const run_unit_tests = b.addRunArtifact(unit_tests);

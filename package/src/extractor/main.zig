@@ -119,7 +119,7 @@ fn headlessIntegrate(a: std.mem.Allocator, root: []const u8, app: []const u8, re
     const integrated = switch (builtin.os.tag) {
         .macos => installMacosUninstallManagerAtRoot(a, root, app, app, metadata),
         .linux => installLinuxIntegration(a, app, metadata, .preserve),
-        .windows => installWindowsIntegration(a, app, metadata),
+        .windows => installWindowsIntegration(a, app, metadata, .{}),
         else => unreachable,
     };
     integrated catch |err| {
@@ -300,7 +300,13 @@ const windows_installer_ui = if (builtin.os.tag == .windows) struct {
         message: [*:0]const u16,
     ) callconv(.c) void;
     extern fn electrobun_windows_installer_ui_close(ui: *anyopaque) callconv(.c) void;
-    extern fn electrobun_windows_shortcut_set_app_id(shortcut: [*:0]const u16, app_id: [*:0]const u16) callconv(.c) c_int;
+    extern fn electrobun_windows_installer_ui_finish(app_name: [*:0]const u16, heading: [*:0]const u16) callconv(.c) c_int;
+    extern fn electrobun_windows_create_shortcut(
+        shortcut: [*:0]const u16,
+        target: [*:0]const u16,
+        working_directory: [*:0]const u16,
+        app_id: [*:0]const u16,
+    ) callconv(.c) c_int;
 } else struct {};
 
 const macos_installer_ui = if (builtin.os.tag == .macos) struct {
@@ -793,7 +799,8 @@ const InstallPhase = enum {
             .decompressing => "Rozpakowujemy grę…",
             .extracting => "Rozpakowujemy grę…",
             .installing_files => "Kopiujemy pliki gry…",
-            .integrating => "Tworzymy skróty…",
+            // On Windows the player chooses the shortcuts after it.
+            .integrating => if (builtin.os.tag == .windows) "Kończymy instalację…" else "Tworzymy skróty…",
             .completed, .failed => "",
         };
     }
@@ -1145,6 +1152,11 @@ const ProgressIndicator = struct {
     }
 
     /// Reports the end of the installation. An empty message leaves the heading alone in the window.
+    /// The installer with a window lets the player choose the shortcuts at the end.
+    fn asksAboutShortcuts(self: *const ProgressIndicator) bool {
+        return builtin.os.tag == .windows and self.native_handle != null;
+    }
+
     fn complete(self: *ProgressIndicator, succeeded: bool, message: []const u8) void {
         self.finish(succeeded, succeeded, message);
     }
@@ -1472,7 +1484,7 @@ fn extractAdjacentArchive(
         return err;
     };
     progress.complete(true, "");
-    if (installed) launchInstalledApp(allocator, app_dir);
+    if (installed and try finishInstallation(allocator, app_dir, metadata, &progress)) launchInstalledApp(allocator, app_dir);
     return installed;
 }
 
@@ -1628,7 +1640,7 @@ fn extractFromSelf(allocator: std.mem.Allocator) !bool {
         return err;
     };
     progress.complete(true, "");
-    if (installed) launchInstalledApp(allocator, app_dir);
+    if (installed and try finishInstallation(allocator, app_dir, safe_metadata, &progress)) launchInstalledApp(allocator, app_dir);
     return installed;
 }
 
@@ -1843,7 +1855,7 @@ fn extractAndInstall(
     if (builtin.os.tag == .linux) {
         try installLinuxIntegration(allocator, app_dir, metadata, .preserve);
     } else if (builtin.os.tag == .windows) {
-        try installWindowsIntegration(allocator, app_dir, metadata);
+        try installWindowsIntegration(allocator, app_dir, metadata, if (progress.asksAboutShortcuts()) null else .{});
     }
 
     std.debug.print(" Done!\n", .{});
@@ -3182,52 +3194,74 @@ fn createWindowsShortcutFile(
     lnk_path: []const u8,
     target_path: []const u8,
     working_dir: []const u8,
-    icon_path: []const u8,
     app_id: []const u8,
 ) !void {
-    const escaped_lnk = try powershellSingleQuoted(allocator, lnk_path);
-    defer allocator.free(escaped_lnk);
-    const escaped_target = try powershellSingleQuoted(allocator, target_path);
-    defer allocator.free(escaped_target);
-    const escaped_working = try powershellSingleQuoted(allocator, working_dir);
-    defer allocator.free(escaped_working);
-    const escaped_icon = try powershellSingleQuoted(allocator, icon_path);
-    defer allocator.free(escaped_icon);
-
-    const ps_content = try std.fmt.allocPrint(allocator,
-        \\$WshShell = New-Object -ComObject WScript.Shell
-        \\$Shortcut = $WshShell.CreateShortcut('{s}')
-        \\$Shortcut.TargetPath = '{s}'
-        \\$Shortcut.WorkingDirectory = '{s}'
-        \\$Shortcut.IconLocation = '{s}'
-        \\$Shortcut.WindowStyle = 1
-        \\$Shortcut.Save()
-        \\
-    , .{ escaped_lnk, escaped_target, escaped_working, escaped_icon });
-    defer allocator.free(ps_content);
-    const powershell_path = try getWindowsPowerShellPath(allocator);
-    defer allocator.free(powershell_path);
-
-    const ps_args = [_][]const u8{
-        powershell_path,
-        "-NoProfile",
-        "-NonInteractive",
-        "-WindowStyle",
-        "Hidden",
-        "-Command",
-        ps_content,
-    };
-    try runWindowsCommandChecked(allocator, "create-shortcut", &ps_args);
-
-    // Without the ID the shortcut still works, but a pinned one stays apart from the running application.
-    const lnk_path_w = try std.unicode.wtf8ToWtf16LeAllocZ(allocator, lnk_path);
-    defer allocator.free(lnk_path_w);
-    const app_id_w = try std.unicode.wtf8ToWtf16LeAllocZ(allocator, app_id);
-    defer allocator.free(app_id_w);
-    if (windows_installer_ui.electrobun_windows_shortcut_set_app_id(lnk_path_w.ptr, app_id_w.ptr) == 0) {
-        std.debug.print("Warning: Could not set the application ID of {s}\n", .{lnk_path});
+    var wide: [4][:0]u16 = undefined;
+    var converted: usize = 0;
+    defer for (wide[0..converted]) |text| allocator.free(text);
+    for ([_][]const u8{ lnk_path, target_path, working_dir, app_id }) |text| {
+        wide[converted] = try std.unicode.wtf8ToWtf16LeAllocZ(allocator, text);
+        converted += 1;
+    }
+    if (windows_installer_ui.electrobun_windows_create_shortcut(wide[0].ptr, wide[1].ptr, wide[2].ptr, wide[3].ptr) == 0) {
+        return error.WindowsShortcutFailed;
     }
     std.debug.print("Created Windows shortcut: {s}\n", .{lnk_path});
+}
+
+/// The ID that the installer gives the shortcuts, the notifications and, in `startEventLoop` of the native library, the
+/// running application.
+fn windowsAppUserModelId(allocator: std.mem.Allocator, identifier: []const u8, channel: []const u8) ![]u8 {
+    return std.fmt.allocPrint(allocator, "{s}.{s}", .{ identifier, channel });
+}
+
+const WindowsShortcuts = struct { desktop: bool = true, start_menu: bool = true };
+
+fn createWindowsShortcuts(allocator: std.mem.Allocator, app_dir: []const u8, metadata: AppMetadata, shortcuts: WindowsShortcuts) !void {
+    const working_dir = try std.fs.path.join(allocator, &.{ app_dir, "bin" });
+    defer allocator.free(working_dir);
+    const target_path = try std.fs.path.join(allocator, &.{ working_dir, "launcher.exe" });
+    defer allocator.free(target_path);
+    const app_id = try windowsAppUserModelId(allocator, metadata.identifier, metadata.channel);
+    defer allocator.free(app_id);
+    const shortcut_name = try windowsShortcutFileName(allocator, metadata.name, metadata.channel);
+    defer allocator.free(shortcut_name);
+    if (shortcuts.desktop) {
+        const desktop_dir = try getWindowsDesktopDir(allocator);
+        defer allocator.free(desktop_dir);
+        const shortcut = try std.fs.path.join(allocator, &.{ desktop_dir, shortcut_name });
+        defer allocator.free(shortcut);
+        try createWindowsShortcutFile(allocator, shortcut, target_path, working_dir, app_id);
+    }
+    if (shortcuts.start_menu) {
+        const programs_dir = try getWindowsProgramsDir(allocator);
+        defer allocator.free(programs_dir);
+        const shortcut = try std.fs.path.join(allocator, &.{ programs_dir, shortcut_name });
+        defer allocator.free(shortcut);
+        try createWindowsShortcutFile(allocator, shortcut, target_path, working_dir, app_id);
+    }
+}
+
+/// The last step of the Windows installer: creates the shortcuts the player wants. Returns whether to start the
+/// application. An installer without a window has already created both.
+fn finishInstallation(allocator: std.mem.Allocator, app_dir: []const u8, metadata: AppMetadata, progress: *const ProgressIndicator) !bool {
+    if (builtin.os.tag != .windows or !progress.asksAboutShortcuts()) return true;
+    const heading = try std.fmt.allocPrint(allocator, "{s} jest gotowe do gry", .{metadata.name});
+    defer allocator.free(heading);
+    const heading_w = try std.unicode.wtf8ToWtf16LeAllocZ(allocator, heading);
+    defer allocator.free(heading_w);
+    const name_w = try std.unicode.wtf8ToWtf16LeAllocZ(allocator, metadata.name);
+    defer allocator.free(name_w);
+    // The FINISH_ values of windows_uninstall_prompt.c.
+    const choice = windows_installer_ui.electrobun_windows_installer_ui_finish(name_w.ptr, heading_w.ptr);
+    createWindowsShortcuts(allocator, app_dir, metadata, .{
+        .desktop = choice & 1 != 0,
+        .start_menu = choice & 2 != 0,
+    }) catch |err| {
+        // The game is installed, and a new run of the installer can create them.
+        std.debug.print("Warning: Could not create the shortcuts: {}\n", .{err});
+    };
+    return choice & 4 != 0;
 }
 
 fn deleteWindowsShortcutIfTargets(
@@ -3555,6 +3589,21 @@ fn deleteWindowsUninstallEntry(allocator: std.mem.Allocator, identifier: []const
     // delete failure as fatal so an access/registry error cannot orphan an
     // Installed Apps entry with a dead command after self-cleanup.
     try runWindowsCommandChecked(allocator, "delete-uninstall-registry-entry", &argv);
+
+    const notifications_key = try windowsNotificationsRegistryKey(allocator, identifier, channel);
+    defer allocator.free(notifications_key);
+    const notifications_argv = [_][]const u8{ reg_exe, "delete", notifications_key, "/f", "/reg:64" };
+    // Missing after an installation by an older installer.
+    if (!(runWindowsCommand(&notifications_argv) catch false)) {
+        std.debug.print("Note: No notification entry to remove: {s}\n", .{notifications_key});
+    }
+}
+
+/// Windows takes the name and the icon above a notification from here, also when there is no Start menu shortcut.
+fn windowsNotificationsRegistryKey(allocator: std.mem.Allocator, identifier: []const u8, channel: []const u8) ![]u8 {
+    const app_id = try windowsAppUserModelId(allocator, identifier, channel);
+    defer allocator.free(app_id);
+    return std.fmt.allocPrint(allocator, "HKCU\\Software\\Classes\\AppUserModelId\\{s}", .{app_id});
 }
 
 fn registerWindowsUninstallEntry(
@@ -3610,6 +3659,17 @@ fn registerWindowsUninstallEntry(
         try runWindowsCommandChecked(allocator, "register-uninstall-registry-entry", &argv);
     }
     std.debug.print("Registered Windows uninstaller: {s}\n", .{key});
+
+    const notifications_key = try windowsNotificationsRegistryKey(allocator, manifest.identifier, manifest.channel);
+    defer allocator.free(notifications_key);
+    const icon_path = try std.fs.path.join(allocator, &.{ app_dir, "Resources", "app.ico" });
+    defer allocator.free(icon_path);
+    for ([_][2][]const u8{ .{ "DisplayName", display_name }, .{ "IconUri", icon_path } }) |value| {
+        const argv = [_][]const u8{
+            reg_exe, "add", notifications_key, "/v", value[0], "/t", "REG_SZ", "/d", value[1], "/f", "/reg:64",
+        };
+        try runWindowsCommandChecked(allocator, "register-notifications", &argv);
+    }
 }
 
 fn windowsPathsEqual(allocator: std.mem.Allocator, left: []const u8, right: []const u8) !bool {
@@ -4956,10 +5016,12 @@ fn uninstallLinux(
     scope.data_home_dir.deleteDir(g_io, manifest.identifier) catch {};
 }
 
+/// `shortcuts` is null when the installer creates them later (`finishInstallation`).
 fn installWindowsIntegration(
     allocator: std.mem.Allocator,
     app_dir: []const u8,
     metadata: AppMetadata,
+    shortcuts: ?WindowsShortcuts,
 ) !void {
     bootstrapTrace("windows integration: validate identity");
     if (!isSafeWindowsComponent(metadata.identifier) or
@@ -5064,14 +5126,14 @@ fn installWindowsIntegration(
     bootstrapTrace("windows integration: write manifest");
     try writeWindowsUninstallManifest(allocator, paths.manifest, manifest);
 
-    errdefer deleteFileIfExists(desktop_shortcut) catch {};
-    errdefer deleteFileIfExists(start_menu_shortcut) catch {};
-    bootstrapTrace("windows integration: write shortcuts");
-    // `startEventLoop` in the native library gives the running application the same ID.
-    const app_id = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ metadata.identifier, metadata.channel });
-    defer allocator.free(app_id);
-    try createWindowsShortcutFile(allocator, desktop_shortcut, target_path, working_dir, target_path, app_id);
-    try createWindowsShortcutFile(allocator, start_menu_shortcut, target_path, working_dir, target_path, app_id);
+    errdefer if (shortcuts != null) {
+        deleteFileIfExists(desktop_shortcut) catch {};
+        deleteFileIfExists(start_menu_shortcut) catch {};
+    };
+    if (shortcuts) |chosen| {
+        bootstrapTrace("windows integration: write shortcuts");
+        try createWindowsShortcuts(allocator, app_dir, metadata, chosen);
+    }
     bootstrapTrace("windows integration: register uninstall entry");
     try registerWindowsUninstallEntry(allocator, manifest, app_dir, paths.uninstaller);
     bootstrapTrace("windows integration: complete");
@@ -7759,7 +7821,7 @@ fn applyUpdatePlatformIntegration(
         install_root_name,
     );
     if (builtin.os.tag == .windows) {
-        try installWindowsIntegration(allocator, bundle_path, metadata);
+        try installWindowsIntegration(allocator, bundle_path, metadata, .{});
     } else if (builtin.os.tag == .linux) {
         try installLinuxIntegration(
             allocator,
@@ -8431,6 +8493,7 @@ fn bootstrapWindowsInstall(
         allocator,
         app_dir,
         metadata.appMetadata(std.fs.path.basename(invocation.base_dir)),
+        .{},
     );
     bootstrapTrace("windows: complete");
 }
