@@ -1795,7 +1795,8 @@ fn extractAndInstall(
         }
     };
 
-    progress.update(.installing_files, null, null);
+    // The last steps are short, so the bar waits at their start instead of beginning to run back and forth.
+    progress.update(.installing_files, 0, 1);
 
     // The stage and installed app share the channel volume. Rename preserves
     // signed bytes and links without allocating a second extracted app on Windows.
@@ -1835,7 +1836,7 @@ fn extractAndInstall(
     // Platform integration runs only after the app and updater state are a
     // coherent committed pair. If integration fails, the installed files stay
     // coherent and a later installer run can safely retry integration.
-    progress.update(.integrating, null, null);
+    progress.update(.integrating, 0, 1);
     if (builtin.os.tag == .linux) {
         try installLinuxIntegration(allocator, app_dir, metadata, .preserve);
     } else if (builtin.os.tag == .windows) {
