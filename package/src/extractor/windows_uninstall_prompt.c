@@ -1,7 +1,10 @@
+#define COBJMACROS
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <propsys.h>
+#include <propvarutil.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -420,6 +423,58 @@ void electrobun_windows_installer_ui_close(void *opaque_ui) {
     }
     WaitForSingleObject(ui->thread, INFINITE);
     free_installer_ui(ui);
+}
+
+/* Gives a shortcut the ID that its running application uses, so the taskbar and
+   the notifications treat them as one. Returns 0 on failure. */
+int electrobun_windows_shortcut_set_app_id(
+    const wchar_t *shortcut_path,
+    const wchar_t *app_id) {
+    /* PKEY_AppUserModel_ID */
+    static const PROPERTYKEY app_id_key = {
+        {0x9F4C2855, 0x9F79, 0x4B39,
+         {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}},
+        5,
+    };
+    IShellLinkW *link = NULL;
+    IPersistFile *file = NULL;
+    IPropertyStore *properties = NULL;
+    PROPVARIANT value;
+    const HRESULT initialized =
+        CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    HRESULT result = CoCreateInstance(
+        &CLSID_ShellLink,
+        NULL,
+        CLSCTX_INPROC_SERVER,
+        &IID_IShellLinkW,
+        (void **)&link);
+
+    if (SUCCEEDED(result)) {
+        result = IShellLinkW_QueryInterface(
+            link, &IID_IPersistFile, (void **)&file);
+    }
+    if (SUCCEEDED(result)) {
+        result = IPersistFile_Load(file, shortcut_path, STGM_READWRITE);
+    }
+    if (SUCCEEDED(result)) {
+        result = IShellLinkW_QueryInterface(
+            link, &IID_IPropertyStore, (void **)&properties);
+    }
+    if (SUCCEEDED(result)) {
+        PropVariantInit(&value);
+        value.vt = VT_LPWSTR;
+        value.pwszVal = (LPWSTR)app_id;
+        /* SetValue copies the string, so the variant is not cleared. */
+        result = IPropertyStore_SetValue(properties, &app_id_key, &value);
+    }
+    if (SUCCEEDED(result)) result = IPropertyStore_Commit(properties);
+    if (SUCCEEDED(result)) result = IPersistFile_Save(file, shortcut_path, TRUE);
+
+    if (properties != NULL) IPropertyStore_Release(properties);
+    if (file != NULL) IPersistFile_Release(file);
+    if (link != NULL) IShellLinkW_Release(link);
+    if (SUCCEEDED(initialized)) CoUninitialize();
+    return SUCCEEDED(result);
 }
 
 static int build_temporary_manager_path(

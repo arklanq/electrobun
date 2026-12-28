@@ -72,6 +72,8 @@ pub fn build(b: *std.Build) void {
         });
         exe.root_module.linkSystemLibrary("comctl32", .{});
         exe.root_module.linkSystemLibrary("shell32", .{});
+        exe.root_module.linkSystemLibrary("ole32", .{});
+        exe.root_module.linkSystemLibrary("uuid", .{});
 
         // Installers are user-facing GUI executables. The console subsystem
         // both flashes a debug terminal and can keep the parent terminal tied
@@ -122,6 +124,8 @@ pub fn build(b: *std.Build) void {
         headless.root_module.addCSourceFile(.{ .file = b.path("windows_uninstall_prompt.c"), .flags = &.{} });
         headless.root_module.linkSystemLibrary("comctl32", .{});
         headless.root_module.linkSystemLibrary("shell32", .{});
+        headless.root_module.linkSystemLibrary("ole32", .{});
+        headless.root_module.linkSystemLibrary("uuid", .{});
     }
     b.installArtifact(headless);
 
@@ -188,6 +192,8 @@ pub fn build(b: *std.Build) void {
         });
         unit_tests.root_module.linkSystemLibrary("comctl32", .{});
         unit_tests.root_module.linkSystemLibrary("shell32", .{});
+        unit_tests.root_module.linkSystemLibrary("ole32", .{});
+        unit_tests.root_module.linkSystemLibrary("uuid", .{});
     }
     const run_unit_tests = b.addRunArtifact(unit_tests);
 

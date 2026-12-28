@@ -474,6 +474,19 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     return TRUE;
 }
 
+// The icon the build puts into the program, or NULL without one.
+static HICON programIcon() {
+    static const HICON icon = []() -> HICON {
+        wchar_t path[MAX_PATH * 4];
+        HICON extracted = NULL;
+        const DWORD length = GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
+        if (length == 0 || length == ARRAYSIZE(path)) return NULL;
+        SHDefExtractIconW(path, 0, 0, &extracted, NULL, GetSystemMetrics(SM_CXICON));
+        return extracted;
+    }();
+    return icon;
+}
+
 // Global map to store container views by window handle
 static std::map<HWND, std::unique_ptr<ContainerView>> g_containerViews;
 static GetMimeType g_getMimeType = nullptr;
@@ -820,6 +833,13 @@ public:
                 SetTimer(pumpWindow, 1, (UINT)delay_ms, nullptr);
             }
         }
+    }
+
+    // CEF's default opens an empty Chrome window here. The app decides what a
+    // second launch does.
+    bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> command_line,
+                                     const CefString& current_directory) override {
+        return true;
     }
 
     void OnBeforeCommandLineProcessing(const CefString& process_type, CefRefPtr<CefCommandLine> command_line) override {
@@ -9021,6 +9041,14 @@ ELECTROBUN_EXPORT void startEventLoop(const char* identifier, const char* name, 
         g_electrobunChannel = std::string(channel);
     }
 
+    // The windows run in bun.exe. The installer gives the shortcuts the same ID,
+    // so the taskbar and the notifications show the application, not Bun.
+    std::wstring appUserModelId;
+    if (electrobun::utf8ToWide(
+            g_electrobunIdentifier + "." + g_electrobunChannel, appUserModelId)) {
+        SetCurrentProcessExplicitAppUserModelID(appUserModelId.c_str());
+    }
+
     loadWebView2PermissionPolicy();
 
     // Set up console control handler for graceful shutdown on Ctrl+C
@@ -13360,11 +13388,8 @@ ELECTROBUN_EXPORT HWND createWindowWithFrameAndStyleFromWorker(
             wc.lpfnWndProc = WindowProc;
             wc.hInstance = g_hInstanceDll;
             wc.lpszClassName = L"BasicWindowClass";
-            // The icon the build puts into the program, for the title bar and the task switcher.
-            wchar_t programPath[MAX_PATH * 4];
-            if (GetModuleFileNameW(NULL, programPath, ARRAYSIZE(programPath))) {
-                SHDefExtractIconW(programPath, 0, 0, &wc.hIcon, NULL, GetSystemMetrics(SM_CXICON));
-            }
+            // For the title bar and the task switcher.
+            wc.hIcon = programIcon();
             if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
                 ::log("ERROR: Failed to register BasicWindowClass");
                 return NULL;
@@ -14281,8 +14306,14 @@ ELECTROBUN_EXPORT void showNotification(const char *title, const char *body, con
             nid.uID = (g_nextNotificationId.fetch_add(1) % 0xfffeu) + 1u;
             nid.uCallbackMessage = WM_ELECTROBUN_NOTIFICATION;
             nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-            nid.hIcon = LoadIconW(NULL, MAKEINTRESOURCEW(32512));
-            nid.dwInfoFlags = NIIF_INFO | (isSilent ? NIIF_NOSOUND : 0);
+            nid.hIcon = programIcon();
+            nid.dwInfoFlags = NIIF_NONE | (isSilent ? NIIF_NOSOUND : 0);
+            if (nid.hIcon) {
+                nid.dwInfoFlags |= NIIF_USER | NIIF_LARGE_ICON;
+                nid.hBalloonIcon = nid.hIcon;
+            } else {
+                nid.hIcon = LoadIconW(NULL, MAKEINTRESOURCEW(32512));
+            }
 
             electrobun::copyUtf8ToWideBuffer(titleCopy, nid.szTip);
             electrobun::copyWideToBuffer(wideTitle, nid.szInfoTitle);
