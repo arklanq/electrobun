@@ -7053,6 +7053,24 @@ static void beginCEFShutdownOnMainThread() {
     g_timeout_add(10, drainCEFForShutdown, nullptr);
 }
 
+// The window manager gives the focus to the toplevel, and Chromium only watches
+// its own window: without this the page stays blurred after the window comes back.
+static void focusCEFView(Display* display, Window toplevel) {
+    CefRefPtr<CefBrowser> browser;
+    {
+        std::lock_guard<std::mutex> lock(g_webviewMapMutex);
+        for (auto& [id, view] : g_webviewMap) {
+            auto* cefView = dynamic_cast<CEFWebViewImpl*>(view.get());
+            if (!cefView || cefView->isRemoved || cefView->parentXWindow != toplevel || !cefView->browser) continue;
+            browser = cefView->browser;
+            break;
+        }
+    }
+    if (browser) {
+        electrobun::focusChildOfCurrentToplevel(display, toplevel, browser->GetHost()->GetWindowHandle());
+    }
+}
+
 // Auto-resize webviews in a specific window
 void resizeAutoSizingWebviewsInWindow(uint32_t windowId, int width, int height) {
     OperationGuard guard;
@@ -7266,6 +7284,7 @@ gboolean process_x11_events(gpointer data) {
 
                 case FocusIn:
                     // Window received focus
+                    focusCEFView(x11win->display, x11win->window);
                     uiHostHandleXEvent(&event);
                     if (x11win->focusCallback) {
                         x11win->focusCallback(x11win->windowId);
@@ -7273,8 +7292,8 @@ gboolean process_x11_events(gpointer data) {
                     break;
 
                 case FocusOut:
-                    // Window received focus
-                    if (x11win->blurCallback) {
+                    // Window lost focus, unless it only went to a child.
+                    if (x11win->blurCallback && event.xfocus.detail != NotifyInferior) {
                         x11win->blurCallback(x11win->windowId);
                    }
                    break;
