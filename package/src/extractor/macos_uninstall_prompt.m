@@ -289,7 +289,7 @@ static int electrobun_show_macos_uninstall_prompt(
 int electrobun_show_uninstall_prompt(const char *app_name_utf8) {
     return electrobun_show_macos_uninstall_prompt(
         app_name_utf8,
-        @"Możesz zostawić swoje dane: ustawienia i pseudonim.");
+        @"Możesz zostawić swoje dane.");
 }
 
 int electrobun_preview_macos_uninstall_prompt(const char *app_name_utf8) {

@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const uninstall_message = "Możesz zostawić swoje dane: ustawienia i pseudonim.";
+const uninstall_message = "Możesz zostawić swoje dane.";
 const app_label = "Usuń grę";
 const app_and_data_label = "Usuń grę i dane";
 const cancel_label = "Anuluj";

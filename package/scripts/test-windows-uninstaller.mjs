@@ -327,7 +327,7 @@ try {
 		"TaskDialog main instruction",
 	);
 	assert.equal(
-		result.elementNames.includes("Możesz zostawić swoje dane: ustawienia i pseudonim."),
+		result.elementNames.includes("Możesz zostawić swoje dane."),
 		true,
 		"TaskDialog message",
 	);

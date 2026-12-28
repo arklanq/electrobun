@@ -596,7 +596,7 @@ static int show_windows_uninstall_prompt(
 }
 
 int electrobun_show_windows_uninstall_prompt(const wchar_t *app_name) {
-    static const wchar_t message[] = L"Możesz zostawić swoje dane: ustawienia i pseudonim.";
+    static const wchar_t message[] = L"Możesz zostawić swoje dane.";
     return show_windows_uninstall_prompt(app_name, message);
 }
 
