@@ -300,6 +300,7 @@ const windows_installer_ui = if (builtin.os.tag == .windows) struct {
         message: [*:0]const u16,
     ) callconv(.c) void;
     extern fn electrobun_windows_installer_ui_close(ui: *anyopaque) callconv(.c) void;
+    extern fn electrobun_windows_shortcut_set_app_id(shortcut: [*:0]const u16, app_id: [*:0]const u16) callconv(.c) c_int;
 } else struct {};
 
 const macos_installer_ui = if (builtin.os.tag == .macos) struct {
@@ -1702,6 +1703,8 @@ fn extractAndInstall(
             try std.Io.Dir.cwd().rename(probe_dir, std.Io.Dir.cwd(), app_dir, g_io);
         }
     }
+    // Linux would replace the files of a running application, and the start after the installation would show the old one.
+    if (builtin.os.tag == .linux and try linuxAppIsRunning(allocator, app_dir)) return error.FileBusy;
 
     // Get exe path for shortcuts
     const exe_path = try std.process.executablePathAlloc(g_io, allocator);
@@ -2156,6 +2159,39 @@ fn extractionPathExists(path: []const u8) !bool {
         else => return err,
     };
     return true;
+}
+
+/// Whether a process of this user runs a program from inside `app_dir`.
+fn linuxAppIsRunning(allocator: std.mem.Allocator, app_dir: []const u8) !bool {
+    if (!try extractionPathExists(app_dir)) return false;
+    const physical_app_dir = try std.Io.Dir.cwd().realPathFileAlloc(g_io, app_dir, allocator);
+    defer allocator.free(physical_app_dir);
+    var processes = try std.Io.Dir.cwd().openDir(g_io, "/proc", .{ .iterate = true });
+    defer processes.close(g_io);
+    var iterator = processes.iterate();
+    while (try iterator.next(g_io)) |entry| {
+        _ = std.fmt.parseInt(u32, entry.name, 10) catch continue;
+        var link_buffer: [32]u8 = undefined;
+        const link = try std.fmt.bufPrint(&link_buffer, "{s}/exe", .{entry.name});
+        var target_buffer: [std.fs.max_path_bytes]u8 = undefined;
+        // Processes of the system and of other users keep their program to themselves.
+        const length = processes.readLink(g_io, link, &target_buffer) catch continue;
+        const target = target_buffer[0..length];
+        if (target.len > physical_app_dir.len and target[physical_app_dir.len] == '/' and
+            std.mem.startsWith(u8, target, physical_app_dir)) return true;
+    }
+    return false;
+}
+
+test "a program running from the application's folder is found on Linux" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const executable = try std.process.executablePathAlloc(g_io, allocator);
+    defer allocator.free(executable);
+    try std.testing.expect(try linuxAppIsRunning(allocator, std.fs.path.dirname(executable).?));
+    // The path of the program itself is no folder that holds it.
+    try std.testing.expect(!try linuxAppIsRunning(allocator, executable));
+    try std.testing.expect(!try linuxAppIsRunning(allocator, "/does-not-exist"));
 }
 
 fn publishExtractionState(
@@ -3147,6 +3183,7 @@ fn createWindowsShortcutFile(
     target_path: []const u8,
     working_dir: []const u8,
     icon_path: []const u8,
+    app_id: []const u8,
 ) !void {
     const escaped_lnk = try powershellSingleQuoted(allocator, lnk_path);
     defer allocator.free(escaped_lnk);
@@ -3181,6 +3218,15 @@ fn createWindowsShortcutFile(
         ps_content,
     };
     try runWindowsCommandChecked(allocator, "create-shortcut", &ps_args);
+
+    // Without the ID the shortcut still works, but a pinned one stays apart from the running application.
+    const lnk_path_w = try std.unicode.wtf8ToWtf16LeAllocZ(allocator, lnk_path);
+    defer allocator.free(lnk_path_w);
+    const app_id_w = try std.unicode.wtf8ToWtf16LeAllocZ(allocator, app_id);
+    defer allocator.free(app_id_w);
+    if (windows_installer_ui.electrobun_windows_shortcut_set_app_id(lnk_path_w.ptr, app_id_w.ptr) == 0) {
+        std.debug.print("Warning: Could not set the application ID of {s}\n", .{lnk_path});
+    }
     std.debug.print("Created Windows shortcut: {s}\n", .{lnk_path});
 }
 
@@ -5021,8 +5067,11 @@ fn installWindowsIntegration(
     errdefer deleteFileIfExists(desktop_shortcut) catch {};
     errdefer deleteFileIfExists(start_menu_shortcut) catch {};
     bootstrapTrace("windows integration: write shortcuts");
-    try createWindowsShortcutFile(allocator, desktop_shortcut, target_path, working_dir, target_path);
-    try createWindowsShortcutFile(allocator, start_menu_shortcut, target_path, working_dir, target_path);
+    // `startEventLoop` in the native library gives the running application the same ID.
+    const app_id = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ metadata.identifier, metadata.channel });
+    defer allocator.free(app_id);
+    try createWindowsShortcutFile(allocator, desktop_shortcut, target_path, working_dir, target_path, app_id);
+    try createWindowsShortcutFile(allocator, start_menu_shortcut, target_path, working_dir, target_path, app_id);
     bootstrapTrace("windows integration: register uninstall entry");
     try registerWindowsUninstallEntry(allocator, manifest, app_dir, paths.uninstaller);
     bootstrapTrace("windows integration: complete");
