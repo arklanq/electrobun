@@ -13360,6 +13360,11 @@ ELECTROBUN_EXPORT HWND createWindowWithFrameAndStyleFromWorker(
             wc.lpfnWndProc = WindowProc;
             wc.hInstance = g_hInstanceDll;
             wc.lpszClassName = L"BasicWindowClass";
+            // The icon the build puts into the program, for the title bar and the task switcher.
+            wchar_t programPath[MAX_PATH * 4];
+            if (GetModuleFileNameW(NULL, programPath, ARRAYSIZE(programPath))) {
+                SHDefExtractIconW(programPath, 0, 0, &wc.hIcon, NULL, GetSystemMetrics(SM_CXICON));
+            }
             if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
                 ::log("ERROR: Failed to register BasicWindowClass");
                 return NULL;

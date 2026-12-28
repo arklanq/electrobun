@@ -815,9 +815,10 @@ const InstallProgress = struct {
         if (total == 0) return null;
         const bounds: struct { start: u32, end: u32 } = switch (self.phase) {
             .preparing => .{ .start = 0, .end = 5 },
-            .decompressing => .{ .start = 5, .end = 45 },
-            .extracting => .{ .start = 45, .end = 70 },
-            .installing_files => .{ .start = 70, .end = 90 },
+            .decompressing => .{ .start = 0, .end = 5 },
+            // The archive is unpacked and written in one pass, which is almost the whole installation.
+            .extracting => .{ .start = 5, .end = 85 },
+            .installing_files => .{ .start = 85, .end = 90 },
             .integrating => .{ .start = 90, .end = 99 },
             .completed => unreachable,
             .failed => unreachable,
@@ -1697,10 +1698,9 @@ fn extractAndInstall(
     };
     try resetExtractionDirectory(staged_extraction_dir);
     const working_extraction_dir = staged_extraction_dir;
-    progress.update(.extracting, null, null);
     // Both embedded and adjacent installers stream directly into a private
     // stage, retaining only the exact archive recipe outside the app bundle.
-    try extractInstallArchive(allocator, archive_source, staged_extraction_dir, metadata.hash);
+    try extractInstallArchive(allocator, archive_source, staged_extraction_dir, metadata.hash, progress);
     std.debug.print(" Done!\n", .{});
 
     // Now move the extracted app to the app directory
@@ -1898,29 +1898,62 @@ fn extractInstallArchive(
     archive_source: InstallArchiveSource,
     staging_dir: []const u8,
     hash: ?[]const u8,
+    progress: ?*ProgressIndicator,
 ) !void {
     switch (archive_source) {
         .memory => |compressed_data| {
             var reader: std.Io.Reader = .fixed(compressed_data);
-            try extractInstallArchiveReader(allocator, &reader, staging_dir, hash);
+            try extractInstallArchiveReader(allocator, &reader, compressed_data.len, staging_dir, hash, progress);
         },
         .file => |archive_path| {
             const file = try std.Io.Dir.cwd().openFile(g_io, archive_path, .{ .follow_symlinks = false });
             defer file.close(g_io);
-            if ((try file.stat(g_io)).kind != .file) return error.InvalidInstaller;
+            const stat = try file.stat(g_io);
+            if (stat.kind != .file) return error.InvalidInstaller;
             var buffer: [64 * 1024]u8 = undefined;
             var reader = file.reader(g_io, &buffer);
-            try extractInstallArchiveReader(allocator, &reader.interface, staging_dir, hash);
+            try extractInstallArchiveReader(allocator, &reader.interface, stat.size, staging_dir, hash, progress);
         },
     }
 }
 
+/// Passes the archive on and reports how much of it has been read.
+const ArchiveProgressReader = struct {
+    interface: std.Io.Reader,
+    source: *std.Io.Reader,
+    progress: ?*ProgressIndicator,
+    read: u64 = 0,
+    size: u64,
+
+    fn init(source: *std.Io.Reader, size: u64, progress: ?*ProgressIndicator, buffer: []u8) ArchiveProgressReader {
+        return .{
+            .interface = .{ .vtable = &.{ .stream = stream }, .buffer = buffer, .seek = 0, .end = 0 },
+            .source = source,
+            .progress = progress,
+            .size = size,
+        };
+    }
+
+    fn stream(reader: *std.Io.Reader, writer: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+        const self: *ArchiveProgressReader = @alignCast(@fieldParentPtr("interface", reader));
+        const count = try self.source.stream(writer, limit);
+        self.read += count;
+        if (self.progress) |progress| progress.update(.extracting, self.read, self.size);
+        return count;
+    }
+};
+
 fn extractInstallArchiveReader(
     allocator: std.mem.Allocator,
-    compressed: *std.Io.Reader,
+    source: *std.Io.Reader,
+    size: u64,
     staging_dir: []const u8,
     hash: ?[]const u8,
+    progress: ?*ProgressIndicator,
 ) !void {
+    var progress_buffer: [64 * 1024]u8 = undefined;
+    var progress_reader: ArchiveProgressReader = .init(source, size, progress, &progress_buffer);
+    const compressed = &progress_reader.interface;
     const recipe = @import("archive_recipe.zig");
     const recipe_path = try retainedRecipePath(allocator, staging_dir, hash);
     defer allocator.free(recipe_path);
@@ -1985,7 +2018,7 @@ test "installer streams embedded and adjacent archives into an exact recipe with
         try tmp.dir.createDir(g_io, stage_name, .default_dir);
         const stage_path = try std.fs.path.join(allocator, &.{ root, stage_name });
         defer allocator.free(stage_path);
-        try extractInstallArchive(allocator, if (embedded) .{ .memory = &archive } else .{ .file = archive_path }, stage_path, "release-hash");
+        try extractInstallArchive(allocator, if (embedded) .{ .memory = &archive } else .{ .file = archive_path }, stage_path, "release-hash", null);
         var stage = try tmp.dir.openDir(g_io, stage_name, .{ .iterate = true });
         defer stage.close(g_io);
         if (builtin.os.tag != .windows) {
@@ -2019,7 +2052,7 @@ test "installer does not retain a recipe for a truncated compressed archive" {
     const root = try tmp.dir.realPathFileAlloc(g_io, ".", allocator);
     defer allocator.free(root);
     const archive = try installerRecipeTestArchive();
-    if (extractInstallArchive(allocator, .{ .memory = archive[0 .. archive.len - 1] }, root, "release-hash")) |_| {
+    if (extractInstallArchive(allocator, .{ .memory = archive[0 .. archive.len - 1] }, root, "release-hash", null)) |_| {
         return error.TestExpectedError;
     } else |_| {}
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(g_io, "release-hash.recipe.json", .{}));
@@ -8726,8 +8759,7 @@ pub fn main(init: std.process.Init) !void {
 
     // Decompress directly into the private stage and record the exact archive
     // recipe there. No full uncompressed archive is retained beside the app.
-    macos_progress.update(.extracting, null, null);
-    try extractInstallArchive(allocator, .{ .file = compressedTarballPath }, SELF_EXTRACTION_STAGING_PATH, hashName);
+    try extractInstallArchive(allocator, .{ .file = compressedTarballPath }, SELF_EXTRACTION_STAGING_PATH, hashName, &macos_progress);
 
     const untar_done = std.Io.Clock.now(.awake, g_io);
     std.debug.print("Time taken to decompress and extract: {} ns\n", .{startTime.durationTo(untar_done).toNanoseconds()});
@@ -9580,7 +9612,7 @@ test "installer progress maps phases monotonically and clamps without overflow" 
     }
     try std.testing.expectEqual(@as(?u32, null), (InstallProgress{ .phase = .failed }).percent());
     try std.testing.expectEqual(
-        @as(?u32, 45),
+        @as(?u32, 5),
         (InstallProgress{
             .phase = .decompressing,
             .completed_bytes = std.math.maxInt(u64),

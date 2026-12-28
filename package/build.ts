@@ -1992,7 +1992,7 @@ async function vendorCEF() {
 			"win",
 			"cef_process_helper_win.cpp",
 		);
-		if (outputMissingOrOlder(processHelperPath, [processHelperSourcePath])) {
+		if (outputMissingOrOlder(processHelperPath, [processHelperSourcePath, "src/native/win/process_helper.manifest"])) {
 			await $`mkdir -p src/native/build`;
 
 			const cefInclude = `./vendors/cef`;
@@ -2006,7 +2006,7 @@ async function vendorCEF() {
 
 			// Link to create the helper executable
 			await runMsvcCommand(
-				`link /OUT:src/native/build/process_helper.exe user32.lib ole32.lib shell32.lib "${cefLib}" "${cefWrapperLib}" /SUBSYSTEM:WINDOWS src/native/build/process_helper_win.obj`,
+				`link /MANIFEST:EMBED /MANIFESTINPUT:src/native/win/process_helper.manifest /OUT:src/native/build/process_helper.exe user32.lib ole32.lib shell32.lib "${cefLib}" "${cefWrapperLib}" /SUBSYSTEM:WINDOWS src/native/build/process_helper_win.obj`,
 			);
 		}
 	} else if (OS === "linux") {
@@ -2085,7 +2085,7 @@ async function vendorCEF() {
 			"linux",
 			"cef_process_helper_linux.cpp",
 		);
-		if (outputMissingOrOlder(processHelperPath, [processHelperSourcePath])) {
+		if (outputMissingOrOlder(processHelperPath, [processHelperSourcePath, "src/native/win/process_helper.manifest"])) {
 			console.log("Building CEF process helper for Linux...");
 			await $`mkdir -p src/native/build`;
 

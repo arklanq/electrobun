@@ -1,5 +1,7 @@
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
+#include <shlobj.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -28,6 +30,7 @@ typedef struct ElectrobunInstallerUi {
     PVOID volatile window;
     volatile LONG start_state;
     volatile LONG terminal_state;
+    HICON icon;
     int autoclose;
     wchar_t *window_title;
     wchar_t *install_instruction;
@@ -101,6 +104,19 @@ static void set_installer_progress_mode(HWND window, int marquee) {
         (LPARAM)MAKELPARAM(0, 100));
 }
 
+/* The application's own icon, which the build puts into this executable. */
+static HICON application_icon(int size) {
+    wchar_t path[MAX_PATH * 4];
+    HICON icon = NULL;
+    const DWORD length =
+        GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
+    if (length == 0 || length == ARRAYSIZE(path)) return NULL;
+    if (SHDefExtractIconW(path, 0, 0, &icon, NULL, (UINT)size) != S_OK) {
+        return NULL;
+    }
+    return icon;
+}
+
 static HRESULT CALLBACK installer_task_dialog_callback(
     HWND window,
     UINT notification,
@@ -114,6 +130,18 @@ static HRESULT CALLBACK installer_task_dialog_callback(
     switch (notification) {
         case TDN_CREATED:
             InterlockedExchangePointer(&ui->window, window);
+            SendMessageW(
+                window,
+                WM_SETICON,
+                (WPARAM)ICON_SMALL,
+                (LPARAM)application_icon(
+                    GetSystemMetricsForDpi(
+                        SM_CXSMICON, GetDpiForWindow(window))));
+            SendMessageW(
+                window,
+                WM_SETICON,
+                (WPARAM)ICON_BIG,
+                (LPARAM)ui->icon);
             SendMessageW(
                 window,
                 TDM_ENABLE_BUTTON,
@@ -171,7 +199,14 @@ static DWORD WINAPI installer_ui_thread(LPVOID parameter) {
     config.pszWindowTitle = ui->window_title;
     config.pszMainInstruction = ui->install_instruction;
     config.pszContent = initial_content;
-    config.pszMainIcon = TD_INFORMATION_ICON;
+    ui->icon = application_icon(
+        GetSystemMetricsForDpi(SM_CXICON, GetDpiForSystem()));
+    if (ui->icon != NULL) {
+        config.dwFlags |= TDF_USE_HICON_MAIN;
+        config.hMainIcon = ui->icon;
+    } else {
+        config.pszMainIcon = TD_INFORMATION_ICON;
+    }
     config.cButtons = 1;
     config.pButtons = &close_button;
     config.nDefaultButton = ELECTROBUN_INSTALLER_CLOSE_BUTTON;
@@ -334,11 +369,15 @@ void electrobun_windows_installer_ui_complete(
             TDM_SET_ELEMENT_TEXT,
             (WPARAM)TDE_CONTENT,
             (LPARAM)message);
-        SendMessageW(
-            window,
-            TDM_UPDATE_ICON,
-            (WPARAM)TDIE_ICON_MAIN,
-            (LPARAM)(succeeded ? TD_INFORMATION_ICON : TD_ERROR_ICON));
+        /* A dialog opened with an icon of its own takes no system icon later;
+           the red bar and the heading show the failure there. */
+        if (ui->icon == NULL) {
+            SendMessageW(
+                window,
+                TDM_UPDATE_ICON,
+                (WPARAM)TDIE_ICON_MAIN,
+                (LPARAM)(succeeded ? TD_INFORMATION_ICON : TD_ERROR_ICON));
+        }
         SendMessageW(
             window,
             TDM_ENABLE_BUTTON,
