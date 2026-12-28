@@ -6795,18 +6795,18 @@ static bool isPersistentWebKitPartition(const std::string& partition) {
 static void autoSetWindowIcon(void* window) {
     if (!window) return;
     
-    // Standard icon location: Resources/appIcon.png
-    const char* iconPath = "Resources/appIcon.png";
+    // The launcher starts the app in bin/, beside Resources/.
+    const std::string iconPath = getExecutableDir() + "/../Resources/appIcon.png";
     
     // Check if icon exists
     struct stat buffer;
-    if (stat(iconPath, &buffer) != 0) {
+    if (stat(iconPath.c_str(), &buffer) != 0) {
         // Icon doesn't exist, nothing to do
         return;
     }
     
     GError* error = nullptr;
-    GdkPixbuf* pixbuf = gdk_pixbuf_new_from_file(iconPath, &error);
+    GdkPixbuf* pixbuf = gdk_pixbuf_new_from_file(iconPath.c_str(), &error);
     
     if (pixbuf) {
         if (GTK_IS_WIDGET(window)) {
