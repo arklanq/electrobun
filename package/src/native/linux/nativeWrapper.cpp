@@ -497,6 +497,8 @@ bool checkNavigationRules(std::shared_ptr<AbstractView> view, const std::string&
 
 // CEF globals and implementation
 static std::atomic<bool> g_cefInitialized{false};
+// 0 when remote debugging is off; DevTools shortcuts and menu items are off too.
+static int g_remoteDebugPort = 0;
 static std::atomic<bool> g_useCEF{false};
 static std::atomic<bool> g_checkedForCEF{false};
 
@@ -1581,6 +1583,8 @@ public:
         // Don't clear the default menu - let CEF show its default items
         // model->Clear();
         
+        if (g_remoteDebugPort == 0) return;
+
         // Add DevTools option to existing menu
         if (model->GetCount() > 0) {
             model->AddSeparator();
@@ -1643,7 +1647,7 @@ public:
                        const CefKeyEvent& event,
                        CefEventHandle os_event,
                        bool* is_keyboard_shortcut) override {
-        if (event.type == KEYEVENT_KEYDOWN && event.windows_key_code == 123) { // F12 key
+        if (g_remoteDebugPort != 0 && event.type == KEYEVENT_KEYDOWN && event.windows_key_code == 123) { // F12 key
             printf("CEF: F12 pressed - opening DevTools\n");
             {
                 CefWindowInfo devToolsInfo;
@@ -2680,6 +2684,7 @@ bool initializeCEF() {
     const int selectedPort = electrobun::selectRemoteDebuggingPort(
         remoteDebugging,
         IsPortAvailable);
+    g_remoteDebugPort = selectedPort;
     if (selectedPort != 0) {
         settings.remote_debugging_port = selectedPort;
         std::cout << "[CEF] Remote debugging enabled on 127.0.0.1:"

@@ -6473,6 +6473,7 @@ public:
                            CefRefPtr<CefFrame> frame,
                            CefRefPtr<CefContextMenuParams> params,
                            CefRefPtr<CefMenuModel> model) override {
+    if (g_remoteDebugPort == 0) return;
     // Add "Inspect Element" to context menu
     if (model->GetCount() > 0) {
       model->AddSeparator();
@@ -6581,7 +6582,7 @@ public:
     if (event.type == KEYEVENT_RAWKEYDOWN) {
       // Note: option changes the character for i, so we use the native_key_code
       // for the i key instead. cmd+option+i
-      if (event.native_key_code == 34 &&
+      if (g_remoteDebugPort != 0 && event.native_key_code == 34 &&
           (event.modifiers & EVENTFLAG_COMMAND_DOWN) &&
           (event.modifiers & EVENTFLAG_ALT_DOWN)) {
         CefPoint inspect_at(0, 0);
