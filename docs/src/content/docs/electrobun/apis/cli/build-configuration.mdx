@@ -644,7 +644,8 @@ debugging unless `"remote-debugging-port"` is set to a string port from 1024
 through 65535. Set it to `false` to disable the dev endpoint too.
 
 `ELECTROBUN_CEF_REMOTE_DEBUGGING_PORT` can override this for one launch. Set it
-to a port, or to `0`, `off`, or `false` to disable the endpoint.
+to a port, or to `0`, `off`, or `false` to disable the endpoint. It has no
+effect in a build with `"remote-debugging-port": false`.
 
 ## Runtime Values
 

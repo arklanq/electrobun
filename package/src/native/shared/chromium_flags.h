@@ -262,6 +262,15 @@ inline RemoteDebuggingDecision resolveRemoteDebugging(
     const std::string& buildJson,
     const ChromiumFlagConfig& chromiumFlags,
     const char* environmentOverride) {
+    // A build that turns the endpoint off stays without it. The variable moves the port only in a build that has one.
+    bool configured = false;
+    for (const auto& flag : chromiumFlags.flags) {
+        if (flag.name == kRemoteDebuggingPortFlag) configured = true;
+    }
+    if (!configured && chromiumFlags.skip.count(kRemoteDebuggingPortFlag) > 0) {
+        return {0, false, RemoteDebuggingSource::explicit_disable};
+    }
+
     if (environmentOverride != nullptr) {
         const std::string overrideValue = trimAsciiWhitespace(environmentOverride);
         if (overrideValue == "0" || equalsAsciiIgnoreCase(overrideValue, "off") ||
@@ -289,7 +298,6 @@ inline RemoteDebuggingDecision resolveRemoteDebugging(
             }
             return {0, false, RemoteDebuggingSource::invalid_configuration};
         }
-        return {0, false, RemoteDebuggingSource::explicit_disable};
     }
 
     std::string buildEnvironment;

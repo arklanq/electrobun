@@ -56,6 +56,11 @@ int main() {
     assert(environmentOverride.requestedPort == 9444);
     assert(environmentOverride.source == RemoteDebuggingSource::environment);
 
+    const auto environmentWithoutEndpoint = resolve(
+        R"({"buildEnvironment":"stable","chromiumFlags":{"remote-debugging-port":false}})", "9444");
+    assert(!environmentWithoutEndpoint.enabled());
+    assert(environmentWithoutEndpoint.source == RemoteDebuggingSource::explicit_disable);
+
     const auto environmentDisable = resolve(R"({"buildEnvironment":"dev"})", "off");
     assert(!environmentDisable.enabled());
     assert(environmentDisable.source == RemoteDebuggingSource::explicit_disable);
