@@ -33,6 +33,8 @@ docker exec -w /work $name bash -euc "
     mkdir -p vendors/zig
     curl -fsSL https://ziglang.org/download/$zig/zig-$zig_host-linux-$zig.tar.xz | tar -xJ --strip-components=1 -C vendors/zig
   fi
-  bun build.ts --release --core-only"
+  bun build.ts --release --core-only
+  # Chromium's library comes with its symbols, 200 MB that nothing needs at run time.
+  strip --strip-unneeded dist/cef/libcef.so"
 rm -rf "$target" && mkdir -p "$target"
 docker exec $name tar -c -C /work/dist . | tar -x -C "$target"
