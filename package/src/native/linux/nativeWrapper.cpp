@@ -971,6 +971,13 @@ public:
         CefRegisterSchemeHandlerFactory("views", "", new ViewsSchemeHandlerFactory());
         CefRegisterSchemeHandlerFactory("appdata", "", new ViewsSchemeHandlerFactory());
     }
+
+    // CEF's default opens an empty Chrome window here. The app decides what a
+    // second launch does.
+    bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> command_line,
+                                     const CefString& current_directory) override {
+        return true;
+    }
     
     // Render process handler methods
     void OnContextCreated(CefRefPtr<CefBrowser> browser,

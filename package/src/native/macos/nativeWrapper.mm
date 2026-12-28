@@ -5680,6 +5680,18 @@ public:
   CefRefPtr<CefClient> GetDefaultClient() override {
     return ElectrobunHandler::GetInstance();
   }
+  // CEF's default opens an empty Chrome window here. Show the running app, as
+  // a second launch from the Finder does.
+  bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> command_line,
+                                   const CefString &current_directory) override {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [NSApp activateIgnoringOtherApps:YES];
+      if (g_appReopenHandler) {
+        g_appReopenHandler();
+      }
+    });
+    return true;
+  }
 
 private:
   IMPLEMENT_REFCOUNTING(ElectrobunApp);
