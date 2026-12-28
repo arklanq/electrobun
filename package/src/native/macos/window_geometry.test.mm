@@ -206,6 +206,13 @@ int main(void)
         CHECK(removedView.resizeCount == 0 && detachedView.resizeCount == 0,
             "removed and detached views are not resized");
 
+        electrobunRefitWindowViews(window, views, 33);
+        const NSRect bounds = window.contentView.bounds;
+        const CGFloat below = window.contentView.isFlipped ? 33 : 0;
+        CHECK(NSEqualRects(webView.frame,
+                NSMakeRect(0, below, bounds.size.width, bounds.size.height - 33)),
+            "a top inset keeps full-size views below it");
+
         NSRect embeddedFrame = embedded.frame;
         const NSRect originalWindowFrame = window.frame;
         for (CGFloat scale : {2.0, 1.0, 2.0}) {

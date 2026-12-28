@@ -1156,6 +1156,7 @@ typedef void (*UIViewDestroyCallback)(void *);
 @property(nonatomic, assign) BOOL pendingBorderlessTarget;
 @property(nonatomic, assign) NSRect frameBeforeBorderless;
 @property(nonatomic, assign) NSWindowStyleMask styleBeforeBorderless;
+@property(nonatomic, strong) NSColor *backgroundBeforeBorderless;
 - (void)requestBorderless:(BOOL)borderless forWindow:(NSWindow *)window;
 @property(nonatomic, assign) double buttonPositionX;
 @property(nonatomic, assign) double buttonPositionY;
@@ -8141,6 +8142,8 @@ static void setMenuBarAndDockHidden(BOOL hidden) {
   if (borderless) {
     self.frameBeforeBorderless = window.frame;
     self.styleBeforeBorderless = window.styleMask;
+    self.backgroundBeforeBorderless = window.backgroundColor;
+    window.backgroundColor = NSColor.blackColor;
     setMenuBarAndDockHidden(YES);
     // The title bar goes first, because AppKit keeps a titled window below the
     // menu bar.
@@ -8149,6 +8152,7 @@ static void setMenuBarAndDockHidden(BOOL hidden) {
   } else {
     setMenuBarAndDockHidden(NO);
     window.styleMask = self.styleBeforeBorderless;
+    window.backgroundColor = self.backgroundBeforeBorderless;
     window.title = title;
     [window setFrame:self.frameBeforeBorderless display:YES];
   }
@@ -8202,7 +8206,10 @@ static void setMenuBarAndDockHidden(BOOL hidden) {
   ContainerView *containerView = (ContainerView *)window.contentView;
   if (![containerView isKindOfClass:[ContainerView class]])
     return;
-  electrobunRefitWindowViews(window, containerView.abstractViews);
+  // Beside the camera housing the screen stays black, as in native fullscreen.
+  electrobunRefitWindowViews(
+      window, containerView.abstractViews,
+      self.borderless ? window.screen.safeAreaInsets.top : 0);
 }
 - (void)windowDidChangeScreen:(NSNotification *)notification {
   NSWindow *window = notification.object;

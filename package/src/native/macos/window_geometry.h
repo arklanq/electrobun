@@ -29,13 +29,20 @@ static inline void electrobunRefreshMetalBacking(NSView *view)
 // Screen and backing changes can update the content geometry without a
 // windowDidResize notification. Keep this operation shared by all three
 // delegate callbacks; using each renderer's resize entry point also notifies
-// CEF and updates GPU surfaces.
+// CEF and updates GPU surfaces. `topInset` stays free of full-size views, for
+// example beside a MacBook's camera housing.
 static inline void electrobunRefitWindowViews(
-    NSWindow *window, NSArray<id<ElectrobunWindowSizedView>> *views)
+    NSWindow *window, NSArray<id<ElectrobunWindowSizedView>> *views,
+    CGFloat topInset = 0)
 {
     NSView *container = window.contentView;
     if (!container)
         return;
+
+    NSRect content = container.bounds;
+    content.size.height -= topInset;
+    if (container.isFlipped)
+        content.origin.y += topInset;
 
     // A resize can synchronously call application code; snapshot the list so
     // removing a view during a callback does not invalidate enumeration.
@@ -49,7 +56,7 @@ static inline void electrobunRefitWindowViews(
         const BOOL hasInspector = [nativeView isKindOfClass:[WKWebView class]] &&
             electrobunAttachedInspectorView((WKWebView *)nativeView);
         if (view.fullSize && !hasInspector)
-            [view resize:container.bounds withMasksJSON:""];
+            [view resize:content withMasksJSON:""];
 
         // Embedded GPU views retain their DOM frame and clipping mask when
         // only the backing scale changes, but still need new pixel dimensions.
