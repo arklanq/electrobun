@@ -2175,26 +2175,61 @@ fn extractionPathExists(path: []const u8) !bool {
     return true;
 }
 
-/// Whether a process of this user runs a program from inside `app_dir`.
-fn linuxAppIsRunning(allocator: std.mem.Allocator, app_dir: []const u8) !bool {
+/// Whether a process of this user runs a program from inside `app_dir`. With a signal it also gets that signal.
+fn signalLinuxApp(allocator: std.mem.Allocator, app_dir: []const u8, signal: ?std.posix.SIG) !bool {
     if (!try extractionPathExists(app_dir)) return false;
     const physical_app_dir = try std.Io.Dir.cwd().realPathFileAlloc(g_io, app_dir, allocator);
     defer allocator.free(physical_app_dir);
     var processes = try std.Io.Dir.cwd().openDir(g_io, "/proc", .{ .iterate = true });
     defer processes.close(g_io);
+    var found = false;
     var iterator = processes.iterate();
     while (try iterator.next(g_io)) |entry| {
-        _ = std.fmt.parseInt(u32, entry.name, 10) catch continue;
+        const pid = std.fmt.parseInt(std.posix.pid_t, entry.name, 10) catch continue;
         var link_buffer: [32]u8 = undefined;
         const link = try std.fmt.bufPrint(&link_buffer, "{s}/exe", .{entry.name});
         var target_buffer: [std.fs.max_path_bytes]u8 = undefined;
         // Processes of the system and of other users keep their program to themselves.
         const length = processes.readLink(g_io, link, &target_buffer) catch continue;
         const target = target_buffer[0..length];
-        if (target.len > physical_app_dir.len and target[physical_app_dir.len] == '/' and
-            std.mem.startsWith(u8, target, physical_app_dir)) return true;
+        if (target.len <= physical_app_dir.len or target[physical_app_dir.len] != '/' or
+            !std.mem.startsWith(u8, target, physical_app_dir)) continue;
+        found = true;
+        if (signal) |value| std.posix.kill(pid, value) catch {};
     }
-    return false;
+    return found;
+}
+
+fn linuxAppIsRunning(allocator: std.mem.Allocator, app_dir: []const u8) !bool {
+    return signalLinuxApp(allocator, app_dir, null);
+}
+
+/// Closes the application as the uninstaller of Windows does: it gets three seconds to end by itself.
+fn terminateLinuxApp(allocator: std.mem.Allocator, app_dir: []const u8) !void {
+    if (!try signalLinuxApp(allocator, app_dir, .TERM)) return;
+    for (0..30) |_| {
+        g_io.sleep(.fromMilliseconds(100), .awake) catch {};
+        if (!try linuxAppIsRunning(allocator, app_dir)) return;
+    }
+    _ = try signalLinuxApp(allocator, app_dir, .KILL);
+    g_io.sleep(.fromMilliseconds(200), .awake) catch {};
+}
+
+test "the uninstaller closes a program running from the application's folder on Linux" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(g_io, ".", allocator);
+    defer allocator.free(root);
+    const program = try std.fs.path.join(allocator, &.{ root, "sleep" });
+    defer allocator.free(program);
+    try std.Io.Dir.copyFileAbsolute("/usr/bin/sleep", program, g_io, .{});
+    var child = try std.process.spawn(g_io, .{ .argv = &.{ program, "60" } });
+    try std.testing.expect(try linuxAppIsRunning(allocator, root));
+    try terminateLinuxApp(allocator, root);
+    try std.testing.expect(!try linuxAppIsRunning(allocator, root));
+    _ = try child.wait(g_io);
 }
 
 test "a program running from the application's folder is found on Linux" {
@@ -4991,6 +5026,12 @@ fn uninstallLinux(
             scope.channel,
         );
     }
+
+    const app_dir = try std.fs.path.join(allocator, &.{ base_dir, "app" });
+    defer allocator.free(app_dir);
+    terminateLinuxApp(allocator, app_dir) catch |err| {
+        std.debug.print("Warning: Could not stop running app processes: {}\n", .{err});
+    };
 
     _ = try application_entry.remove();
     _ = try desktop_entry.remove();
