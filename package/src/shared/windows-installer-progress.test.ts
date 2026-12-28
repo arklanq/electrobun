@@ -211,7 +211,7 @@ describe("Windows adjacent installer streaming contract", () => {
 			"fn installerRecipeTestArchive",
 		);
 		expect(streaming).toContain("sync(");
-		expect(streaming).toContain("zstd.Decompress");
+		expect(streaming).toContain("ZstdDecompress");
 		expect(streaming).toContain("recipe.extractReader(");
 		expect(streaming).toContain("recipe.writeJson(");
 		expect(streaming).not.toContain("allocRemaining(");

@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const zstd = std.compress.zstd;
+const ZstdDecompress = @import("zstd_decompress.zig");
 const archive_recipe = @import("archive_recipe.zig");
 const prepare_update = @import("prepare_update.zig");
 const headless_backend = @import("headless_backend.zig");
@@ -11,6 +11,7 @@ test {
     _ = archive_recipe;
     _ = prepare_update;
     _ = @import("stream_patch.zig");
+    _ = @import("zstd_decompress.zig");
     _ = windows_command;
     _ = headless_backend;
 }
@@ -1919,11 +1920,11 @@ fn extractInstallArchiveReader(
     var stage = try std.Io.Dir.cwd().openDir(g_io, staging_dir, .{ .follow_symlinks = false, .iterate = true });
     defer stage.close(g_io);
     if (builtin.os.tag != .windows) try stage.setPermissions(g_io, .fromMode(0o700));
-    const window = try allocator.alloc(u8, zstd.default_window_len + zstd.block_size_max);
+    const window = try allocator.alloc(u8, ZstdDecompress.recommended_buffer_len);
     defer allocator.free(window);
     // Zig's Zstd checksum verification is unimplemented and panics when enabled.
     // Match the existing installer decoder; the recipe hashes the extracted tar.
-    var decompress: zstd.Decompress = .init(compressed, window, .{ .verify_checksum = false });
+    var decompress: ZstdDecompress = .init(compressed, window, .{ .verify_checksum = false });
     var receipt = try recipe.extractReader(allocator, g_io, &decompress.reader, null, stage);
     defer receipt.deinit();
 
@@ -2040,9 +2041,9 @@ fn streamZstdToTar(
     var source_reader = source_file.reader(g_io, &source_buffer);
     const compressed_size = try source_reader.getSize();
 
-    const window_buffer = try allocator.alloc(u8, zstd.default_window_len + zstd.block_size_max);
+    const window_buffer = try allocator.alloc(u8, ZstdDecompress.recommended_buffer_len);
     defer allocator.free(window_buffer);
-    var decompress: zstd.Decompress = .init(&source_reader.interface, window_buffer, .{ .verify_checksum = false });
+    var decompress: ZstdDecompress = .init(&source_reader.interface, window_buffer, .{ .verify_checksum = false });
     progress.update(.decompressing, 0, compressed_size);
 
     {

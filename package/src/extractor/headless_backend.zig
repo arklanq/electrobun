@@ -197,12 +197,12 @@ const Download = struct {
 
     fn consume(pointer: *anyopaque, compressed: *Io.Reader) !void {
         const self: *@This() = @ptrCast(@alignCast(pointer));
-        const zstd = std.compress.zstd;
-        const window = try self.a.alloc(u8, zstd.default_window_len + zstd.block_size_max);
+        const ZstdDecompress = @import("zstd_decompress.zig");
+        const window = try self.a.alloc(u8, ZstdDecompress.recommended_buffer_len);
         defer self.a.free(window);
         // Stdlib's Zstd checksum verification is not implemented. Authenticate
         // the complete decompressed tar against the release SHA-256 instead.
-        var decoder: zstd.Decompress = .init(compressed, window, .{ .verify_checksum = false });
+        var decoder: ZstdDecompress = .init(compressed, window, .{ .verify_checksum = false });
         var buffer: [4096]u8 = undefined;
         var limited = decoder.reader.limited(.limited64(self.request.tar_size + 1), &buffer);
         self.result = archive.extractReader(self.a, self.io, &limited.interface, self.request.tar_size, self.stage) catch |err| return decoder.err orelse err;
