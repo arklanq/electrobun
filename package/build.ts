@@ -2683,9 +2683,7 @@ async function buildSelfExtractor() {
 					]
 			: OS === "linux" && ARCH === "arm64"
 				? ["-Dtarget=aarch64-linux-gnu", "-Dcpu=baseline"]
-			: ARCH === "x64"
-				? ["-Dcpu=baseline"]
-				: [];
+			: ["-Dtarget=x86_64-linux-gnu", "-Dcpu=baseline"];
 
 	await runZigBuild("extractor", zigArgs, "ReleaseFast");
 }
