@@ -202,7 +202,7 @@ describe("Windows adjacent installer streaming contract", () => {
 		expect(adjacentInstall).not.toContain(
 			"readFileAlloc(g_io, archive_path, allocator, .unlimited)",
 		);
-		expect(adjacentInstall).toContain(".{ .file = archive_path }");
+		expect(adjacentInstall).toContain(".{ .path = archive_path }");
 	});
 
 	test("commits an exact archive recipe with the app and cleans partial output", () => {
