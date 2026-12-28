@@ -1,11 +1,12 @@
 #!/bin/bash
-# Builds the x64 Linux devkit of the last commit on an Apple computer, in Docker with Ubuntu 24.04, into the folder
-# given as the first argument. Docker's translation of Intel programs cannot run the Intel versions of Hutch and Zig,
-# so Bun runs the build and the ARM version of Zig compiles for Intel.
+# Builds the x64 Linux devkit in Docker with Ubuntu 24.04, into the folder given as the first argument, on Linux or on
+# an Apple computer. There Docker's translation of Intel programs cannot run the Intel versions of Hutch and Zig, so Bun
+# runs the build and the ARM version of Zig compiles for Intel.
 set -euo pipefail
 target=${1:?Give the folder for the devkit.}
 package=$(cd "$(dirname "$0")/.." && pwd)
 name=electrobun-linux-build
+case $(uname -m) in arm64 | aarch64) zig_host=aarch64 ;; *) zig_host=x86_64 ;; esac
 zig=$(sed -n 's/^export const ZIG_VERSION = "\(.*\)";/\1/p' "$package/src/shared/build-dependencies.ts")
 
 docker build --quiet --platform linux/amd64 -t $name - <<'DOCKERFILE'
@@ -25,11 +26,12 @@ DOCKERFILE
 docker run -d --rm --name $name --platform linux/amd64 -v $name:/work $name sleep infinity >/dev/null
 trap 'docker rm -f $name >/dev/null' EXIT
 docker exec $name find /work -mindepth 1 -maxdepth 1 ! -name vendors -exec rm -rf {} +
-git -C "$package" archive HEAD . | docker exec -i $name tar -x -C /work
+(cd "$package" && git ls-files -z --cached --others --exclude-standard | tar -c --null -T -) |
+  docker exec -i $name tar -x -C /work
 docker exec -w /work $name bash -euc "
   if [ ! -x vendors/zig/zig ]; then
     mkdir -p vendors/zig
-    curl -fsSL https://ziglang.org/download/$zig/zig-aarch64-linux-$zig.tar.xz | tar -xJ --strip-components=1 -C vendors/zig
+    curl -fsSL https://ziglang.org/download/$zig/zig-$zig_host-linux-$zig.tar.xz | tar -xJ --strip-components=1 -C vendors/zig
   fi
   bun build.ts --release --core-only"
 rm -rf "$target" && mkdir -p "$target"
