@@ -488,8 +488,8 @@ int electrobun_windows_create_shortcut(
     return SUCCEEDED(result);
 }
 
-/* The last step of an installation: which shortcuts to create, and the button
-   that starts the application. It looks like the Task Dialog before it, which
+/* The last step of an installation: which shortcuts to create, and whether to
+   start the application. It looks like the Task Dialog before it, which
    can hold only one checkbox. */
 enum {
     FINISH_DESKTOP = 1,
@@ -615,7 +615,10 @@ static void open_finish_window(FinishWindow *finish, HWND window) {
     SendMessageW(finish->desktop, BM_SETCHECK, BST_CHECKED, 0);
     SendMessageW(finish->start_menu, BM_SETCHECK, BST_CHECKED, 0);
     play = finish_control(
-        finish, window, L"BUTTON", L"Zagraj", BS_DEFPUSHBUTTON, IDOK,
+        finish, window, L"BUTTON", L"Zagraj teraz", BS_DEFPUSHBUTTON, IDOK,
+        FINISH_WIDTH - 12 - 84 - 8 - 100, FINISH_BODY_HEIGHT + 9, 100, 24);
+    finish_control(
+        finish, window, L"BUTTON", L"Zamknij", BS_PUSHBUTTON, IDCANCEL,
         FINISH_WIDTH - 12 - 84, FINISH_BODY_HEIGHT + 9, 84, 24);
     SendMessageW(window, DM_SETDEFID, IDOK, 0);
     SetFocus(play);
