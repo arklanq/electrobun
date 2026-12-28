@@ -255,7 +255,7 @@ try {
         [System.Windows.Automation.TreeScope]::Descendants,
         [System.Windows.Automation.Condition]::TrueCondition)
     $elementNames = @($allElements | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
-    $relevantButtons = @($elementNames | Where-Object { $_ -in @('App', 'App and Data', 'Cancel') })
+    $relevantButtons = @($elementNames | Where-Object { $_ -in @('Usuń grę', 'Usuń grę i dane', 'Anuluj') })
     $handle = [IntPtr]$window.Current.NativeWindowHandle
     $windowName = $window.Current.Name
     # DM_GETDEFID returns the default control ID in its low word.
@@ -286,9 +286,9 @@ try {
         # is the native TaskDialog equivalent of activating a configured
         # button and uses the IDs from windows_uninstall_prompt.c.
         $buttonId = switch (${psLiteral(action)}) {
-            'App' { 100 }
-            'App and Data' { 101 }
-            'Cancel' { 2 }
+            'Usuń grę' { 100 }
+            'Usuń grę i dane' { 101 }
+            'Anuluj' { 2 }
             default { throw ('Unknown TaskDialog action: ' + ${psLiteral(action)}) }
         }
         $null = [ElectrobunTaskDialogNative]::SendMessage(
@@ -312,7 +312,7 @@ try {
 	assert.equal(result.exitCode, 0, "interactive manager exit code");
 	assert.deepEqual(
 		result.buttonNames,
-		["App", "App and Data", "Cancel"],
+		["Usuń grę", "Usuń grę i dane", "Anuluj"],
 		"TaskDialog button order",
 	);
 	assert.equal(
@@ -322,12 +322,12 @@ try {
 	);
 	assert.equal(result.windowName, appName, "TaskDialog window title");
 	assert.equal(
-		result.elementNames.includes("Uninstall " + appName + "?"),
+		result.elementNames.includes("Odinstalować " + appName + "?"),
 		true,
 		"TaskDialog main instruction",
 	);
 	assert.equal(
-		result.elementNames.includes("The application will be removed."),
+		result.elementNames.includes("Możesz zostawić swoje dane: ustawienia i pseudonim."),
 		true,
 		"TaskDialog message",
 	);
@@ -360,7 +360,7 @@ try {
         [System.Windows.Automation.ControlType]::Window)
     $windowNameCondition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty,
-        ${psLiteral(appName + " Setup")})
+        ${psLiteral(appName + " jest gotowe do gry")})
     $windowCondition = [System.Windows.Automation.AndCondition]::new(
         $pidCondition,
         $windowTypeCondition,
@@ -377,15 +377,15 @@ try {
                 [System.Windows.Automation.TreeScope]::Descendants,
                 [System.Windows.Automation.Condition]::TrueCondition)
             $terminalNames = @($allElements | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
-            if ($terminalNames -contains 'Installation complete') { break }
+            if ($terminalNames -contains ${psLiteral(appName + " jest gotowe do gry")}) { break }
         }
         Start-Sleep -Milliseconds 50
     }
     if ($null -eq $window) { throw 'Installer TaskDialog did not appear' }
-    if ($terminalNames -notcontains 'Installation complete') {
+    if ($terminalNames -notcontains ${psLiteral(appName + " jest gotowe do gry")}) {
         throw ('Installer did not reach its success state: ' + ($terminalNames -join ', '))
     }
-    if ($terminalNames -notcontains 'Close') { throw 'Installer Close action did not appear' }
+    if ($terminalNames -notcontains 'Zamknij') { throw 'Installer Close action did not appear' }
     $handle = [IntPtr]$window.Current.NativeWindowHandle
     $windowName = $window.Current.Name
     if ($handle -eq [IntPtr]::Zero) { throw 'Installer TaskDialog has no native handle' }
@@ -405,14 +405,14 @@ try {
 	const result = JSON.parse(output.split(/\r?\n/).at(-1));
 	console.log("Installer UI Automation: " + JSON.stringify(result));
 	assert.equal(result.exitCode, 0, "interactive installer exit code");
-	assert.equal(result.windowName, appName + " Setup", "installer window title");
+	assert.equal(result.windowName, appName + " jest gotowe do gry", "installer window title");
 	assert.equal(
-		result.elementNames.includes("Installation complete"),
+		result.elementNames.includes(appName + " jest gotowe do gry"),
 		true,
 		"installer success instruction",
 	);
 	assert.equal(
-		result.elementNames.includes("Close"),
+		result.elementNames.includes("Zamknij"),
 		true,
 		"installer terminal Close action",
 	);
@@ -559,7 +559,7 @@ try {
         [System.Windows.Automation.TreeScope]::Descendants,
         [System.Windows.Automation.Condition]::TrueCondition)
     $dialogNames = @($dialogElements | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
-    if ($dialogNames -notcontains 'App') { throw 'External manager TaskDialog had no App choice' }
+    if ($dialogNames -notcontains 'Usuń grę') { throw 'External manager TaskDialog had no Usuń grę choice' }
     $dialogHandle = [IntPtr]$dialog.Current.NativeWindowHandle
     $null = [ElectrobunInstalledAppsNative]::SendMessage(
         $dialogHandle, 0x0466, [IntPtr]100, [IntPtr]::Zero)
@@ -588,7 +588,7 @@ try {
 		true,
 		"Installed Apps fixture entry",
 	);
-	assert.equal(result.dialogNames.includes("App"), true);
+	assert.equal(result.dialogNames.includes("Usuń grę"), true);
 	assert.equal(
 		registryProperties(channel).UninstallString,
 		'"' + paths.manager + '" --uninstall',
@@ -1973,7 +1973,7 @@ function runInteractiveTests() {
 	before = captureFixture("stable");
 	console.log("\n2/4: Click Cancel.");
 	if (automated) {
-		automateTaskDialog("stable", ["--uninstall"], "Cancel");
+		automateTaskDialog("stable", ["--uninstall"], "Anuluj");
 	} else {
 		runManager("stable", ["--uninstall"], {
 			timeout: 600_000,
@@ -1991,9 +1991,9 @@ function runInteractiveTests() {
 		seedState("stable");
 	}
 
-	console.log("\n3/4: Click App and Data.");
+	console.log("\n3/4: Click Usuń grę i dane.");
 	if (automated) {
-		automateTaskDialog("stable", [], "App and Data");
+		automateTaskDialog("stable", [], "Usuń grę i dane");
 	} else {
 		runManager("stable", [], { timeout: 600_000, windowsHide: false });
 	}

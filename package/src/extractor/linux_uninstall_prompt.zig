@@ -1,6 +1,9 @@
 const std = @import("std");
 
-const uninstall_message = "The application will be removed.";
+const uninstall_message = "Możesz zostawić swoje dane: ustawienia i pseudonim.";
+const app_label = "Usuń grę";
+const app_and_data_label = "Usuń grę i dane";
+const cancel_label = "Anuluj";
 pub const preview_message = "UI preview only; no files will be removed.";
 
 pub const Selection = enum {
@@ -138,7 +141,7 @@ fn showWithBackendMessage(
     else
         .{ .zenity, .kdialog };
 
-    const title = try std.fmt.allocPrint(allocator, "Uninstall {s}?", .{app_name});
+    const title = try std.fmt.allocPrint(allocator, "Odinstalować {s}?", .{app_name});
     defer allocator.free(title);
 
     if (backend.graphical_session_available(backend.context)) {
@@ -195,11 +198,11 @@ fn tryHelper(
                 "--text",
                 message,
                 "--ok-label",
-                "App",
+                app_label,
                 "--cancel-label",
-                "Cancel",
+                cancel_label,
                 "--extra-button",
-                "App and Data",
+                app_and_data_label,
             };
             break :blk backend.run_helper(
                 backend.context,
@@ -216,11 +219,11 @@ fn tryHelper(
                 "--title",
                 title,
                 "--yes-label",
-                "App",
+                app_label,
                 "--no-label",
-                "App and Data",
+                app_and_data_label,
                 "--cancel-label",
-                "Cancel",
+                cancel_label,
             };
             break :blk backend.run_helper(
                 backend.context,
@@ -251,7 +254,7 @@ fn parseHelperOutput(helper: Helper, output: HelperOutput) HelperAttempt {
                 .{ .selected = .app }
             else
                 .failed,
-            1 => if (std.mem.eql(u8, output.stdout, "App and Data\n"))
+            1 => if (std.mem.eql(u8, output.stdout, app_and_data_label ++ "\n"))
                 .{ .selected = .app_and_data }
             else if (output.stdout.len == 0)
                 .{ .selected = .cancel }
@@ -337,12 +340,12 @@ fn showSystemTerminalPrompt(
     const context: *SystemContext = @ptrCast(@alignCast(raw_context));
     const prompt = try std.fmt.allocPrint(
         allocator,
-        "Uninstall {s}?\n" ++
+        "Odinstalować {s}?\n" ++
             "{s}\n\n" ++
-            "  1) App (default)\n" ++
-            "  2) App and Data\n" ++
-            "  3) Cancel\n\n" ++
-            "Choice [1]: ",
+            "  1) " ++ app_label ++ " (domyślnie)\n" ++
+            "  2) " ++ app_and_data_label ++ "\n" ++
+            "  3) " ++ cancel_label ++ "\n\n" ++
+            "Wybór [1]: ",
         .{ app_name, message },
     );
     defer allocator.free(prompt);
@@ -402,14 +405,14 @@ fn fakeRunHelper(
     context.calls[context.call_count] = helper;
     context.call_count += 1;
     context.saw_contract_arguments = context.saw_contract_arguments and
-        argvHasPair(argv, "--title", "Uninstall Test App?") and
+        argvHasPair(argv, "--title", "Odinstalować Test App?") and
         (argvHasPair(argv, "--text", context.expected_message) or
             argvHasValue(argv, context.expected_message)) and
-        (argvHasPair(argv, "--ok-label", "App") or
-            argvHasPair(argv, "--yes-label", "App")) and
-        (argvHasPair(argv, "--extra-button", "App and Data") or
-            argvHasPair(argv, "--no-label", "App and Data")) and
-        argvHasPair(argv, "--cancel-label", "Cancel");
+        (argvHasPair(argv, "--ok-label", "Usuń grę") or
+            argvHasPair(argv, "--yes-label", "Usuń grę")) and
+        (argvHasPair(argv, "--extra-button", "Usuń grę i dane") or
+            argvHasPair(argv, "--no-label", "Usuń grę i dane")) and
+        argvHasPair(argv, "--cancel-label", "Anuluj");
 
     if (context.response_index >= context.responses.len) return error.NoFakeResponse;
     const response = context.responses[context.response_index];
@@ -469,7 +472,7 @@ test "parses verified Zenity exit and output combinations conservatively" {
 
     const app_and_data = HelperOutput{
         .term = .{ .exited = 1 },
-        .stdout = @constCast("App and Data\n"),
+        .stdout = @constCast("Usuń grę i dane\n"),
         .stderr = @constCast(""),
     };
     try std.testing.expectEqual(

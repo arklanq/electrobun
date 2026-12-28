@@ -108,7 +108,7 @@ const writeDialogHelper = (name) => {
 					'printf "zenity\\n" >> "$ELECTROBUN_DIALOG_LOG"',
 					'case "$ELECTROBUN_DIALOG_RESPONSE" in',
 					"  app) exit 0 ;;",
-					"  data) printf 'App and Data\\n'; exit 1 ;;",
+					"  data) printf 'Usuń grę i dane\\n'; exit 1 ;;",
 					"  cancel) exit 1 ;;",
 					"  *) printf 'simulated zenity failure\\n' >&2; exit 5 ;;",
 					"esac",

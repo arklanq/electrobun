@@ -13,16 +13,16 @@ or load its dependencies.
 Launching the installed uninstaller interactively shows the same choices on
 macOS, Windows, and Linux:
 
-- **Title:** `Uninstall <App>?`
-- **Message:** `The application will be removed.`
-- **Actions:** `App`, `App and Data`, and `Cancel`
+- **Title:** `Odinstalować <App>?`
+- **Message:** `Możesz zostawić swoje dane: ustawienia i pseudonim.`
+- **Actions:** `Usuń grę`, `Usuń grę i dane`, and `Anuluj`
 
-`App` is the default, safe choice. It removes the installed application,
+`Usuń grę` is the default, safe choice. It removes the installed application,
 Electrobun's installation/update state, and Electrobun-owned system integration
-such as shortcuts, while keeping the user's data. `Cancel` or closing the
+such as shortcuts, while keeping the user's data. `Anuluj` or closing the
 prompt leaves the installation unchanged.
 
-Choose `App and Data` to also remove the app's managed per-user directories.
+Choose `Usuń grę i dane` to also remove the app's managed per-user directories.
 It removes only the directories recorded for this app's packaged identifier
 and physical install root:
 
@@ -41,7 +41,7 @@ as `<base>/<identifier>/<install-root>`:
 | Windows | `%LOCALAPPDATA%` | `%LOCALAPPDATA%` | `%LOCALAPPDATA%` |
 | Linux | `$XDG_DATA_HOME` | `$XDG_CACHE_HOME` | `$XDG_STATE_HOME` |
 
-On Windows, all three APIs name the same channel root, so `App and Data`
+On Windows, all three APIs name the same channel root, so `Usuń grę i dane`
 removes that root once. Linux uses `~/.local/share`, `~/.cache`, and
 `~/.local/state` when the corresponding XDG variable is unavailable or not a
 valid absolute root. The Linux installer records the roots it used so changing

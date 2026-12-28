@@ -79,10 +79,9 @@ describe("Windows installer native progress UI contract", () => {
 		expect(windowsBridge).toContain("TDM_SET_PROGRESS_BAR_MARQUEE");
 		expect(windowsBridge).toContain("TDM_SET_PROGRESS_BAR_POS");
 		expect(windowsBridge).toContain("TDM_SET_ELEMENT_TEXT");
-		expect(windowsBridge).toContain('L" Setup"');
-		expect(windowsBridge).toContain('L"Installation complete"');
-		expect(windowsBridge).toContain('L"Installation failed"');
-		expect(windowsBridge).toContain('L"Close"');
+		expect(windowsBridge).toContain('L"Instalujemy "');
+		expect(windowsBridge).toContain('L"Przygotowujemy instalację…"');
+		expect(windowsBridge).toContain('L"Zamknij"');
 		expect(windowsBridge).toContain("ELECTROBUN_INSTALLER_UI_AUTOCLOSE");
 	});
 
@@ -140,11 +139,11 @@ describe("Windows installer native progress UI contract", () => {
 		expect(platformDispatch).toContain(
 			"const extracted = extractFromSelf(allocator) catch",
 		);
-		expect(platformDispatch).toContain(
-			"The installer package is invalid or could not be read.",
-		);
-		expect(platformDispatch).toContain(
-			"The installer metadata is invalid.",
+		expect(
+			platformDispatch.match(/^\s+DAMAGED_PACKAGE_MESSAGE,$/gm)?.length,
+		).toBe(5);
+		expect(extractorMain).toContain(
+			'const DAMAGED_PACKAGE_MESSAGE = "Plik instalatora jest uszkodzony lub niepełny. Pobierz go jeszcze raz.";',
 		);
 	});
 
@@ -157,7 +156,9 @@ describe("Windows installer native progress UI contract", () => {
 		expect(progressUi).not.toContain('"Electrobun Installer"');
 		expect(progressUi).not.toContain('"Electrobun Installer Preview"');
 		expect(progressUi).not.toContain('"Electrobun Uninstaller Preview"');
-		expect(progressUi).toContain('"{s} Setup"');
+		expect(progressUi).toContain('"Instalujemy {s}"');
+		expect(progressUi).toContain('"{s} jest gotowe do gry"');
+		expect(progressUi).toContain('"Nie udało się zainstalować gry"');
 		expect(extractorMain).not.toContain(
 			'appendSlice(allocator, "Electrobun App")',
 		);
@@ -293,9 +294,9 @@ describe("macOS installer native progress UI contract", () => {
 	});
 
 	test("shows terminal success or failure and supports deterministic QA", () => {
-		expect(macosBridge).toContain('@"Installation complete"');
-		expect(macosBridge).toContain('@"Installation failed"');
-		expect(macosBridge).toContain('buttonWithTitle:@"Close"');
+		expect(macosBridge).toContain('@"Instalujemy %@"');
+		expect(macosBridge).toContain('@"Przygotowujemy instalację…"');
+		expect(macosBridge).toContain('buttonWithTitle:@"Zamknij"');
 		expect(macosBridge).toContain("windowShouldClose:");
 		expect(macosBridge).toContain("if (!self.terminal)");
 		expect(macosBridge).toContain("ELECTROBUN_INSTALLER_UI_AUTOCLOSE");
@@ -306,10 +307,10 @@ describe("macOS installer native progress UI contract", () => {
 
 	test("preserves the existing native uninstall prompt", () => {
 		expect(macosBridge).toContain("electrobun_show_uninstall_prompt");
-		expect(macosBridge).toContain('alert.messageText = [NSString stringWithFormat:@"Uninstall %@?"');
-		expect(macosBridge).toContain('[alert addButtonWithTitle:@"App"]');
-		expect(macosBridge).toContain('[alert addButtonWithTitle:@"App and Data"]');
-		expect(macosBridge).toContain('[alert addButtonWithTitle:@"Cancel"]');
+		expect(macosBridge).toContain('alert.messageText = [NSString stringWithFormat:@"Odinstalować %@?"');
+		expect(macosBridge).toContain('[alert addButtonWithTitle:@"Usuń grę"]');
+		expect(macosBridge).toContain('[alert addButtonWithTitle:@"Usuń grę i dane"]');
+		expect(macosBridge).toContain('[alert addButtonWithTitle:@"Anuluj"].keyEquivalent = @"\\033"');
 	});
 });
 

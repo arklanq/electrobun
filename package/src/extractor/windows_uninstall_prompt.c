@@ -146,10 +146,10 @@ static HRESULT CALLBACK installer_task_dialog_callback(
 }
 
 static DWORD WINAPI installer_ui_thread(LPVOID parameter) {
-    static const wchar_t initial_content[] = L"Preparing installation...";
+    static const wchar_t initial_content[] = L"Przygotowujemy instalację…";
     static const TASKDIALOG_BUTTON close_button = {
         ELECTROBUN_INSTALLER_CLOSE_BUTTON,
-        L"Close",
+        L"Zamknij",
     };
     ElectrobunInstallerUi *ui = (ElectrobunInstallerUi *)parameter;
     INITCOMMONCONTROLSEX controls = {
@@ -210,9 +210,9 @@ void *electrobun_windows_installer_ui_start(const wchar_t *app_name) {
         GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*ui));
     if (ui == NULL) return NULL;
     ui->autoclose = installer_ui_autoclose_enabled();
-    ui->window_title = join_wide_strings(L"", app_name, L" Setup");
+    ui->window_title = join_wide_strings(L"Instalujemy ", app_name, L"");
     ui->install_instruction =
-        join_wide_strings(L"Installing ", app_name, L"");
+        join_wide_strings(L"Instalujemy ", app_name, L"");
     ui->ready_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (ui->window_title == NULL ||
         ui->install_instruction == NULL ||
@@ -294,26 +294,13 @@ void electrobun_windows_installer_ui_set_progress(
 void electrobun_windows_installer_ui_complete(
     void *opaque_ui,
     int succeeded,
+    const wchar_t *heading,
     const wchar_t *message) {
-    static const wchar_t success_instruction[] =
-        L"Installation complete";
-    static const wchar_t failure_instruction[] =
-        L"Installation failed";
-    static const wchar_t success_content[] =
-        L"The application was installed successfully.";
-    static const wchar_t failure_content[] =
-        L"The installer could not complete. Try again or contact the application publisher.";
     ElectrobunInstallerUi *ui =
         (ElectrobunInstallerUi *)opaque_ui;
     const LONG terminal_state = succeeded
         ? ELECTROBUN_INSTALLER_SUCCEEDED
         : ELECTROBUN_INSTALLER_FAILED;
-    const wchar_t *instruction = succeeded
-        ? success_instruction
-        : failure_instruction;
-    const wchar_t *content = message != NULL && message[0] != L'\0'
-        ? message
-        : (succeeded ? success_content : failure_content);
     HWND window;
 
     if (ui == NULL) return;
@@ -336,16 +323,17 @@ void electrobun_windows_installer_ui_complete(
             0);
         SendMessageW(
             window, TDM_SET_PROGRESS_BAR_POS, (WPARAM)100, 0);
+        SetWindowTextW(window, heading);
         SendMessageW(
             window,
             TDM_SET_ELEMENT_TEXT,
             (WPARAM)TDE_MAIN_INSTRUCTION,
-            (LPARAM)instruction);
+            (LPARAM)heading);
         SendMessageW(
             window,
             TDM_SET_ELEMENT_TEXT,
             (WPARAM)TDE_CONTENT,
-            (LPARAM)content);
+            (LPARAM)message);
         SendMessageW(
             window,
             TDM_UPDATE_ICON,
@@ -536,7 +524,7 @@ enum {
 static int show_windows_uninstall_prompt(
     const wchar_t *app_name,
     const wchar_t *message) {
-    static const wchar_t title_prefix[] = L"Uninstall ";
+    static const wchar_t title_prefix[] = L"Odinstalować ";
     static const wchar_t title_suffix[] = L"?";
     const size_t prefix_length = ARRAYSIZE(title_prefix) - 1;
     const size_t suffix_length = ARRAYSIZE(title_suffix) - 1;
@@ -572,9 +560,9 @@ static int show_windows_uninstall_prompt(
         (suffix_length + 1) * sizeof(wchar_t));
 
     const TASKDIALOG_BUTTON buttons[] = {
-        {ELECTROBUN_BUTTON_APP, L"App"},
-        {ELECTROBUN_BUTTON_APP_AND_DATA, L"App and Data"},
-        {IDCANCEL, L"Cancel"},
+        {ELECTROBUN_BUTTON_APP, L"Usuń grę"},
+        {ELECTROBUN_BUTTON_APP_AND_DATA, L"Usuń grę i dane"},
+        {IDCANCEL, L"Anuluj"},
     };
     TASKDIALOGCONFIG config = {0};
     int pressed_button = IDCANCEL;
@@ -608,7 +596,7 @@ static int show_windows_uninstall_prompt(
 }
 
 int electrobun_show_windows_uninstall_prompt(const wchar_t *app_name) {
-    static const wchar_t message[] = L"The application will be removed.";
+    static const wchar_t message[] = L"Możesz zostawić swoje dane: ustawienia i pseudonim.";
     return show_windows_uninstall_prompt(app_name, message);
 }
 

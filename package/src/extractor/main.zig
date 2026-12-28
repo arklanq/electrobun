@@ -296,6 +296,7 @@ const windows_installer_ui = if (builtin.os.tag == .windows) struct {
     extern fn electrobun_windows_installer_ui_complete(
         ui: *anyopaque,
         succeeded: c_int,
+        heading: [*:0]const u16,
         message: [*:0]const u16,
     ) callconv(.c) void;
     extern fn electrobun_windows_installer_ui_close(ui: *anyopaque) callconv(.c) void;
@@ -312,6 +313,7 @@ const macos_installer_ui = if (builtin.os.tag == .macos) struct {
     extern fn electrobun_macos_installer_ui_complete(
         ui: *anyopaque,
         succeeded: c_int,
+        heading: [*:0]const u8,
         message: [*:0]const u8,
     ) callconv(.c) void;
     extern fn electrobun_macos_installer_ui_close(ui: *anyopaque) callconv(.c) void;
@@ -783,15 +785,15 @@ const InstallPhase = enum {
     completed,
     failed,
 
+    /// What the player reads. After the last phase the heading says it all.
     fn text(self: InstallPhase) []const u8 {
         return switch (self) {
-            .preparing => "Preparing installation...",
-            .decompressing => "Decompressing application...",
-            .extracting => "Extracting application files...",
-            .installing_files => "Installing application files...",
-            .integrating => "Creating shortcuts and integration...",
-            .completed => "Installation completed successfully.",
-            .failed => "Installation failed.",
+            .preparing => "Przygotowujemy instalację…",
+            .decompressing => "Rozpakowujemy grę…",
+            .extracting => "Rozpakowujemy grę…",
+            .installing_files => "Kopiujemy pliki gry…",
+            .integrating => "Tworzymy skróty…",
+            .completed, .failed => "",
         };
     }
 };
@@ -925,14 +927,13 @@ const ProgressIndicator = struct {
 
         if (builtin.os.tag != .linux) return;
 
-        const dialog_title = try std.fmt.allocPrint(self.allocator, "{s} Setup", .{self.app_name});
+        const dialog_title = try std.fmt.allocPrint(self.allocator, "Instalujemy {s}", .{self.app_name});
         defer self.allocator.free(dialog_title);
         const zenity_title = try std.fmt.allocPrint(self.allocator, "--title={s}", .{dialog_title});
         defer self.allocator.free(zenity_title);
 
         // Try zenity first (most common)
-        const extract_text = try std.fmt.allocPrint(self.allocator, "--text=Extracting {s}...", .{self.app_name});
-        defer self.allocator.free(extract_text);
+        const first_text = comptime InstallPhase.preparing.text();
 
         const zenity_args = [_][]const u8{
             "zenity",
@@ -940,7 +941,7 @@ const ProgressIndicator = struct {
             "--no-cancel",
             "--percentage=0",
             zenity_title,
-            extract_text,
+            "--text=" ++ first_text,
             "--auto-close",
         };
 
@@ -953,13 +954,10 @@ const ProgressIndicator = struct {
             // KDialog returns a D-Bus service and object path. Unlike Zenity,
             // its progress dialog does not accept updates over stdin.
             if (err == error.FileNotFound) {
-                const kdialog_text = try std.fmt.allocPrint(self.allocator, "Extracting {s}...", .{self.app_name});
-                defer self.allocator.free(kdialog_text);
-
                 const dbus_command = self.findKdialogDbusCommand() orelse return error.NoProgressDialog;
 
                 const kdialog_args = [_][]const u8{
-                    "kdialog", "--progressbar", kdialog_text, "100",
+                    "kdialog", "--progressbar", first_text, "100",
                     "--title", dialog_title,
                 };
 
@@ -1138,13 +1136,19 @@ const ProgressIndicator = struct {
             }
         }
 
-        if (phase_changed) std.debug.print("{s}\n", .{phase.text()});
+        if (phase_changed) std.debug.print("Install phase: {s}\n", .{@tagName(phase)});
         self.last_emitted_phase = phase;
         self.last_emitted_percent = percent;
         self.last_emitted_marquee = marquee;
     }
 
+    /// Reports the end of the installation. An empty message leaves the heading alone in the window.
     fn complete(self: *ProgressIndicator, succeeded: bool, message: []const u8) void {
+        self.finish(succeeded, succeeded, message);
+    }
+
+    /// Like `complete`, for a game that is installed and still needs the player to read something.
+    fn finish(self: *ProgressIndicator, installed: bool, succeeded: bool, message: []const u8) void {
         if (self.completion_reported) return;
         self.completion_reported = true;
         if (!succeeded) {
@@ -1156,26 +1160,38 @@ const ProgressIndicator = struct {
             }
             std.debug.print("Installation failed: {s}\n", .{message});
         }
+        const ready_heading = if (installed)
+            std.fmt.allocPrint(self.allocator, "{s} jest gotowe do gry", .{self.app_name}) catch return
+        else
+            null;
+        defer if (ready_heading) |text| self.allocator.free(text);
+        const heading = ready_heading orelse "Nie udało się zainstalować gry";
         self.update(if (succeeded) .completed else .failed, if (succeeded) 1 else null, if (succeeded) 1 else null);
         if (builtin.os.tag == .linux and succeeded) self.closeKdialogProgress();
 
         if (builtin.os.tag == .windows) {
             if (self.native_handle) |ui| {
+                const heading_w = std.unicode.wtf8ToWtf16LeAllocZ(self.allocator, heading) catch return;
+                defer self.allocator.free(heading_w);
                 const message_w = std.unicode.wtf8ToWtf16LeAllocZ(self.allocator, message) catch return;
                 defer self.allocator.free(message_w);
                 windows_installer_ui.electrobun_windows_installer_ui_complete(
                     ui,
                     if (succeeded) 1 else 0,
+                    heading_w.ptr,
                     message_w.ptr,
                 );
             }
         } else if (builtin.os.tag == .macos) {
             if (self.native_handle) |ui| {
+                const heading_z = self.allocator.dupeSentinel(u8, heading, 0) catch return;
+                defer self.allocator.free(heading_z);
                 const message_z = self.allocator.dupeSentinel(u8, message, 0) catch return;
                 defer self.allocator.free(message_z);
                 macos_installer_ui.electrobun_macos_installer_ui_complete(
                     ui,
                     if (succeeded) 1 else 0,
+                    heading_z.ptr,
                     message_z.ptr,
                 );
             }
@@ -1190,26 +1206,16 @@ const ProgressIndicator = struct {
                 child.kill(g_io);
                 self.child_process = null;
             }
-            const owned_dialog_title = std.fmt.allocPrint(
-                self.allocator,
-                "{s} Setup",
-                .{self.app_name},
-            ) catch null;
-            defer if (owned_dialog_title) |title| self.allocator.free(title);
-            const dialog_title: []const u8 = owned_dialog_title orelse "Installer";
-            const owned_zenity_title = std.fmt.allocPrint(
-                self.allocator,
-                "--title={s}",
-                .{dialog_title},
-            ) catch null;
-            defer if (owned_zenity_title) |title| self.allocator.free(title);
-            const zenity_title: []const u8 = owned_zenity_title orelse "--title=Installer";
+            // These dialogs have no heading, so it is the title, and the text
+            // when there is nothing more to say.
+            const text = if (message.len == 0) heading else message;
             const zenity_args = [_][]const u8{
                 "zenity",
                 "--error",
-                zenity_title,
+                "--title",
+                heading,
                 "--text",
-                message,
+                text,
             };
             var dialog = std.process.spawn(g_io, .{
                 .argv = &zenity_args,
@@ -1220,9 +1226,9 @@ const ProgressIndicator = struct {
                 const kdialog_args = [_][]const u8{
                     "kdialog",
                     "--error",
-                    message,
+                    text,
                     "--title",
-                    dialog_title,
+                    heading,
                 };
                 var fallback = std.process.spawn(g_io, .{
                     .argv = &kdialog_args,
@@ -1269,11 +1275,13 @@ const ProgressIndicator = struct {
     }
 };
 
+const DAMAGED_PACKAGE_MESSAGE = "Plik instalatora jest uszkodzony lub niepełny. Pobierz go jeszcze raz.";
+
 fn installErrorMessage(err: anyerror) []const u8 {
     return switch (err) {
-        error.InstallationAlreadyInProgress => "Another installation is already in progress. Close it before trying again.",
-        error.AccessDenied, error.FileBusy, error.PermissionDenied => "The application is still running or its files are locked. Close it and try again.",
-        else => "The application could not be installed.",
+        error.InstallationAlreadyInProgress => "Gra już się instaluje. Poczekaj, aż skończy.",
+        error.AccessDenied, error.FileBusy, error.PermissionDenied => "Gra jest jeszcze włączona. Zamknij ją i spróbuj ponownie.",
+        else => "",
     };
 }
 
@@ -1281,7 +1289,8 @@ fn presentGenericInstallerFailure(allocator: std.mem.Allocator, message: []const
     if (g_installer_failure_presented) return;
     const metadata = AppMetadata{
         .identifier = "sh.blackboard.electrobun-installer-error",
-        .name = "Application",
+        // The package did not tell the name: "Instalujemy grę".
+        .name = "grę",
         .channel = "error",
     };
     var progress = ProgressIndicator.init(allocator, metadata);
@@ -1408,7 +1417,7 @@ fn extractAdjacentArchive(
     // than a silent fallback to legacy embedded discovery.
     var progress = ProgressIndicator.init(allocator, metadata);
     defer progress.deinit();
-    errdefer progress.complete(false, "The application could not be installed.");
+    errdefer progress.complete(false, "");
 
     std.Io.Dir.cwd().access(g_io, archive_path, .{}) catch |err| switch (err) {
         error.FileNotFound => return error.MissingInstallerArchive,
@@ -1460,7 +1469,7 @@ fn extractAdjacentArchive(
         progress.complete(false, installErrorMessage(err));
         return err;
     };
-    progress.complete(true, "The application was installed successfully.");
+    progress.complete(true, "");
     if (installed) launchInstalledApp(allocator, app_dir);
     return installed;
 }
@@ -1610,7 +1619,7 @@ fn extractFromSelf(allocator: std.mem.Allocator) !bool {
         progress.complete(false, installErrorMessage(err));
         return err;
     };
-    progress.complete(true, "The application was installed successfully.");
+    progress.complete(true, "");
     if (installed) launchInstalledApp(allocator, app_dir);
     return installed;
 }
@@ -8597,7 +8606,7 @@ pub fn main(init: std.process.Init) !void {
         const extracted = extractFromSelf(allocator) catch |err| {
             presentGenericInstallerFailure(
                 allocator,
-                "The installer package is invalid or could not be read. Download it again and retry.",
+                DAMAGED_PACKAGE_MESSAGE,
             );
             return err;
         };
@@ -8605,7 +8614,7 @@ pub fn main(init: std.process.Init) !void {
             std.debug.print("ERROR: Not a valid self-extracting installer\n", .{});
             presentGenericInstallerFailure(
                 allocator,
-                "The installer package is incomplete. Download it again and keep its .installer folder beside Setup.",
+                DAMAGED_PACKAGE_MESSAGE,
             );
             return error.InvalidInstaller;
         }
@@ -8624,7 +8633,7 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("Failed to read metadata.json at {s}: {}\n", .{ metadataJsonPath, err });
         presentGenericInstallerFailure(
             allocator,
-            "The installer package is incomplete. Download it again and retry.",
+            DAMAGED_PACKAGE_MESSAGE,
         );
         return err;
     };
@@ -8639,7 +8648,7 @@ pub fn main(init: std.process.Init) !void {
     }, allocator, metadataJsonContents, .{ .ignore_unknown_fields = true }) catch |err| {
         presentGenericInstallerFailure(
             allocator,
-            "The installer metadata is invalid. Download the package again and retry.",
+            DAMAGED_PACKAGE_MESSAGE,
         );
         return err;
     };
@@ -8651,7 +8660,7 @@ pub fn main(init: std.process.Init) !void {
     {
         presentGenericInstallerFailure(
             allocator,
-            "The installer metadata is invalid. Download the package again and retry.",
+            DAMAGED_PACKAGE_MESSAGE,
         );
         return error.InvalidInstallIdentity;
     }
@@ -8677,7 +8686,7 @@ pub fn main(init: std.process.Init) !void {
     };
     var macos_progress = ProgressIndicator.init(allocator, macos_metadata);
     defer macos_progress.deinit();
-    errdefer macos_progress.complete(false, "The application could not be installed.");
+    errdefer macos_progress.complete(false, "");
 
     const home_dir = try getEnvOwned(allocator, "HOME");
     defer allocator.free(home_dir);
@@ -8835,11 +8844,11 @@ pub fn main(init: std.process.Init) !void {
     // so we want to just spawn (so it detaches) and exit as soon as possible
     _ = std.process.spawn(g_io, .{ .argv = argv }) catch |err| {
         std.debug.print("Failed to spawn child process: {}\n", .{err});
-        macos_progress.complete(false, "The application was installed, but it could not be launched.");
+        macos_progress.finish(true, false, "Gra jest zainstalowana, ale nie udało się jej uruchomić. Otwórz ją samodzielnie.");
         return;
     };
 
-    macos_progress.complete(true, "The application was installed successfully.");
+    macos_progress.complete(true, "");
     return;
 
     //     }

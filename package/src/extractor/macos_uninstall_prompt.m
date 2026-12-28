@@ -68,7 +68,7 @@ void *electrobun_macos_installer_ui_start(const char *app_name_utf8) {
                                  NSWindowStyleMaskClosable)
                         backing:NSBackingStoreBuffered
                           defer:NO];
-        panel.title = [NSString stringWithFormat:@"%@ Setup", appName];
+        panel.title = [NSString stringWithFormat:@"Instalujemy %@", appName];
         panel.releasedWhenClosed = NO;
         panel.hidesOnDeactivate = NO;
         panel.delegate = ui;
@@ -77,7 +77,7 @@ void *electrobun_macos_installer_ui_start(const char *app_name_utf8) {
         NSView *content = panel.contentView;
         NSTextField *instruction =
             [NSTextField labelWithString:
-                [NSString stringWithFormat:@"Installing %@", appName]];
+                [NSString stringWithFormat:@"Instalujemy %@", appName]];
         instruction.font = [NSFont systemFontOfSize:17
                                              weight:NSFontWeightSemibold];
         instruction.translatesAutoresizingMaskIntoConstraints = NO;
@@ -85,9 +85,12 @@ void *electrobun_macos_installer_ui_start(const char *app_name_utf8) {
         [content addSubview:instruction];
 
         NSTextField *phase =
-            [NSTextField labelWithString:@"Preparing installation..."];
+            [NSTextField labelWithString:@"Przygotowujemy instalację…"];
         phase.textColor = NSColor.secondaryLabelColor;
-        phase.lineBreakMode = NSLineBreakByTruncatingTail;
+        // A message about a failure may need a second line.
+        phase.cell.wraps = YES;
+        phase.maximumNumberOfLines = 2;
+        phase.preferredMaxLayoutWidth = 412;
         phase.translatesAutoresizingMaskIntoConstraints = NO;
         ui.phaseLabel = phase;
         [content addSubview:phase];
@@ -102,7 +105,7 @@ void *electrobun_macos_installer_ui_start(const char *app_name_utf8) {
         ui.progressIndicator = progress;
         [content addSubview:progress];
 
-        NSButton *closeButton = [NSButton buttonWithTitle:@"Close"
+        NSButton *closeButton = [NSButton buttonWithTitle:@"Zamknij"
                                                   target:ui
                                                   action:@selector(dismiss:)];
         closeButton.bezelStyle = NSBezelStyleRounded;
@@ -182,6 +185,7 @@ void electrobun_macos_installer_ui_set_progress(
 void electrobun_macos_installer_ui_complete(
     void *handle,
     int succeeded,
+    const char *heading_utf8,
     const char *message_utf8) {
     @autoreleasepool {
         if (![NSThread isMainThread] || handle == NULL) return;
@@ -193,9 +197,13 @@ void electrobun_macos_installer_ui_complete(
         [ui.progressIndicator stopAnimation:nil];
         ui.progressIndicator.indeterminate = NO;
         if (succeeded) ui.progressIndicator.doubleValue = 100;
-        ui.instructionLabel.stringValue = succeeded
-            ? @"Installation complete"
-            : @"Installation failed";
+        if (heading_utf8 != NULL) {
+            NSString *heading = [NSString stringWithUTF8String:heading_utf8];
+            if (heading != nil) {
+                ui.panel.title = heading;
+                ui.instructionLabel.stringValue = heading;
+            }
+        }
         if (message_utf8 != NULL) {
             NSString *message = [NSString stringWithUTF8String:message_utf8];
             if (message != nil) ui.phaseLabel.stringValue = message;
@@ -256,15 +264,15 @@ static int electrobun_show_macos_uninstall_prompt(
         }
 
         NSAlert *alert = [[NSAlert alloc] init];
-        alert.messageText = [NSString stringWithFormat:@"Uninstall %@?", appName];
+        alert.messageText = [NSString stringWithFormat:@"Odinstalować %@?", appName];
         alert.informativeText = informative_text;
         alert.alertStyle = NSAlertStyleWarning;
 
-        // NSAlert's first button is the Return-key default. Escape maps to the
-        // third button when it is named Cancel.
-        [alert addButtonWithTitle:@"App"];
-        [alert addButtonWithTitle:@"App and Data"];
-        [alert addButtonWithTitle:@"Cancel"];
+        // NSAlert's first button is the Return-key default. Escape is automatic
+        // only for a button named "Cancel".
+        [alert addButtonWithTitle:@"Usuń grę"];
+        [alert addButtonWithTitle:@"Usuń grę i dane"];
+        [alert addButtonWithTitle:@"Anuluj"].keyEquivalent = @"\033";
 
         [NSApp activateIgnoringOtherApps:YES];
         NSModalResponse response = [alert runModal];
@@ -281,7 +289,7 @@ static int electrobun_show_macos_uninstall_prompt(
 int electrobun_show_uninstall_prompt(const char *app_name_utf8) {
     return electrobun_show_macos_uninstall_prompt(
         app_name_utf8,
-        @"The application will be removed.");
+        @"Możesz zostawić swoje dane: ustawienia i pseudonim.");
 }
 
 int electrobun_preview_macos_uninstall_prompt(const char *app_name_utf8) {
