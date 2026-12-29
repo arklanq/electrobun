@@ -21,6 +21,12 @@ pub fn build(b: *std.Build) void {
         "Build the Windows extractor with a diagnostic console",
     ) orelse false;
 
+    const with_headless = b.option(
+        bool,
+        "headless",
+        "Build the headless installer too",
+    ) orelse true;
+
     const macos_sdk = if (target.result.os.tag == .macos) blk: {
         const output = b.run(&.{ "xcrun", "--sdk", "macosx", "--show-sdk-path" });
         const path = std.mem.trim(u8, output, " \t\r\n");
@@ -129,7 +135,7 @@ pub fn build(b: *std.Build) void {
         headless.root_module.linkSystemLibrary("gdi32", .{ .use_pkg_config = .no });
         headless.root_module.linkSystemLibrary("uuid", .{ .use_pkg_config = .no });
     }
-    b.installArtifact(headless);
+    if (with_headless) b.installArtifact(headless);
 
     // Manual previews exercise the platform installer renderer without an
     // application payload. The extractor handles this environment variable

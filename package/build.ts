@@ -74,6 +74,9 @@ const { values: args } = parseArgs({
 		"core-only": {
 			type: "boolean",
 		},
+		"webview-only": {
+			type: "boolean",
+		},
 		"vendor-rust-only": {
 			type: "boolean",
 		},
@@ -117,6 +120,8 @@ const macosClangTargetFlags = [
 // engine and the unattended installer, which such apps never use.
 const MACOS_CORE_RELEASE =
 	OS === "macos" && ARCH === "arm64" && CORE_ONLY_BUILD && CHANNEL === "release";
+// The other systems leave out the same two parts when asked.
+const WEBVIEW_ONLY_BUILD = MACOS_CORE_RELEASE || args["webview-only"] || false;
 
 // ziglang.org sends about 1 MB/s to GitHub's runners, so its community mirrors come first
 // (https://ziglang.org/download/community-mirrors.txt). The checksums are from https://ziglang.org/download/index.json.
@@ -750,7 +755,7 @@ async function build() {
 	await Promise.all([
 		buildSelfExtractor(),
 		buildCore(),
-		buildUI(),
+		...(WEBVIEW_ONLY_BUILD ? [] : [buildUI()]),
 		buildLauncher(),
 		buildMainJs(),
 	]);
@@ -848,7 +853,7 @@ async function copyToDist() {
 	// Zig launcher for all platforms
 	cpSync(`src/launcher/zig-out/bin/launcher${binExt}`, `dist/launcher${binExt}`, { force: true });
 	cpSync(`src/extractor/zig-out/bin/extractor${binExt}`, `dist/extractor${binExt}`, { force: true });
-	if (!MACOS_CORE_RELEASE) {
+	if (!WEBVIEW_ONLY_BUILD) {
 		cpSync(`src/extractor/zig-out/bin/headless-installer${binExt}`, `dist/headless-installer${binExt}`, { force: true });
 	}
 	const coreLibName =
@@ -862,7 +867,7 @@ async function copyToDist() {
 	const uiLibName =
 		OS === "win" ? "ElectrobunUI.dll" : OS === "macos" ? "libElectrobunUI.dylib" : "libElectrobunUI.so";
 	// like the core, Zig installs the Windows DLL in bin (lib holds the import library)
-	if (!MACOS_CORE_RELEASE) {
+	if (!WEBVIEW_ONLY_BUILD) {
 		cpSync(join("src", "ui-core", "zig-out", coreLibSourceDir, uiLibName), join("dist", uiLibName), { force: true });
 	}
 	// Copy bsdiff/bspatch from vendored zig-bsdiff
@@ -1083,11 +1088,11 @@ async function copyToDist() {
 		productVersion: ELECTROBUN_VERSION,
 		target: nativeDevkitTarget(OS, ARCH),
 	});
-	if (MACOS_CORE_RELEASE) {
+	if (WEBVIEW_ONLY_BUILD) {
 		// Hutch refuses a devkit without a file that its manifest names.
 		const { runtime } = nativeDevkitManifest.layout;
 		delete runtime.headlessInstaller;
-		runtime.wgpuAuxiliaryLibraries = [];
+		runtime.wgpuAuxiliaryLibraries = runtime.wgpuAuxiliaryLibraries.filter((name) => !name.includes("ElectrobunUI"));
 	}
 	writeFileSync(
 		join("dist", NATIVE_DEVKIT_MANIFEST_FILENAME),
@@ -2798,6 +2803,7 @@ async function buildSelfExtractor() {
 			: OS === "linux" && ARCH === "arm64"
 				? ["-Dtarget=aarch64-linux-gnu", "-Dcpu=baseline"]
 			: ["-Dtarget=x86_64-linux-gnu", "-Dcpu=baseline"];
+	if (WEBVIEW_ONLY_BUILD) zigArgs.push("-Dheadless=false");
 
 	await runZigBuild("extractor", zigArgs, "ReleaseFast");
 }
