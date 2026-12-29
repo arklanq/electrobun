@@ -70,11 +70,11 @@ pub fn build(b: *std.Build) void {
             .file = b.path("windows_uninstall_prompt.c"),
             .flags = &.{},
         });
-        exe.root_module.linkSystemLibrary("comctl32", .{});
-        exe.root_module.linkSystemLibrary("shell32", .{});
-        exe.root_module.linkSystemLibrary("ole32", .{});
-        exe.root_module.linkSystemLibrary("gdi32", .{});
-        exe.root_module.linkSystemLibrary("uuid", .{});
+        exe.root_module.linkSystemLibrary("comctl32", .{ .use_pkg_config = .no });
+        exe.root_module.linkSystemLibrary("shell32", .{ .use_pkg_config = .no });
+        exe.root_module.linkSystemLibrary("ole32", .{ .use_pkg_config = .no });
+        exe.root_module.linkSystemLibrary("gdi32", .{ .use_pkg_config = .no });
+        exe.root_module.linkSystemLibrary("uuid", .{ .use_pkg_config = .no });
 
         // Installers are user-facing GUI executables. The console subsystem
         // both flashes a debug terminal and can keep the parent terminal tied
@@ -123,11 +123,11 @@ pub fn build(b: *std.Build) void {
         headless.subsystem = .console;
         headless.entry = .{ .symbol_name = "mainCRTStartup" };
         headless.root_module.addCSourceFile(.{ .file = b.path("windows_uninstall_prompt.c"), .flags = &.{} });
-        headless.root_module.linkSystemLibrary("comctl32", .{});
-        headless.root_module.linkSystemLibrary("shell32", .{});
-        headless.root_module.linkSystemLibrary("ole32", .{});
-        headless.root_module.linkSystemLibrary("gdi32", .{});
-        headless.root_module.linkSystemLibrary("uuid", .{});
+        headless.root_module.linkSystemLibrary("comctl32", .{ .use_pkg_config = .no });
+        headless.root_module.linkSystemLibrary("shell32", .{ .use_pkg_config = .no });
+        headless.root_module.linkSystemLibrary("ole32", .{ .use_pkg_config = .no });
+        headless.root_module.linkSystemLibrary("gdi32", .{ .use_pkg_config = .no });
+        headless.root_module.linkSystemLibrary("uuid", .{ .use_pkg_config = .no });
     }
     b.installArtifact(headless);
 
@@ -192,11 +192,11 @@ pub fn build(b: *std.Build) void {
             .file = b.path("windows_uninstall_prompt.c"),
             .flags = &.{},
         });
-        unit_tests.root_module.linkSystemLibrary("comctl32", .{});
-        unit_tests.root_module.linkSystemLibrary("shell32", .{});
-        unit_tests.root_module.linkSystemLibrary("ole32", .{});
-        unit_tests.root_module.linkSystemLibrary("gdi32", .{});
-        unit_tests.root_module.linkSystemLibrary("uuid", .{});
+        unit_tests.root_module.linkSystemLibrary("comctl32", .{ .use_pkg_config = .no });
+        unit_tests.root_module.linkSystemLibrary("shell32", .{ .use_pkg_config = .no });
+        unit_tests.root_module.linkSystemLibrary("ole32", .{ .use_pkg_config = .no });
+        unit_tests.root_module.linkSystemLibrary("gdi32", .{ .use_pkg_config = .no });
+        unit_tests.root_module.linkSystemLibrary("uuid", .{ .use_pkg_config = .no });
     }
     const run_unit_tests = b.addRunArtifact(unit_tests);
 
