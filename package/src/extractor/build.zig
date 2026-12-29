@@ -45,6 +45,8 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("main.zig"),
             .target = target,
             .optimize = optimize,
+            // Debug information makes the program eight times larger and takes a third of its build.
+            .strip = if (target.result.os.tag == .linux and optimize != .debug) true else null,
             // Link with libc for chmod and other system calls
             .link_libc = true,
         }),

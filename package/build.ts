@@ -131,6 +131,10 @@ const ZIG_SOURCES = [
 	"https://pkg.earth/zig",
 	`https://ziglang.org/download/${ZIG_VERSION}`,
 ];
+const ZIG_LINUX_SHA256 = {
+	arm64: "9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8",
+	x64: "1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026",
+};
 const ZIG_MACOS_SHA256 = {
 	arm64: "b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a",
 	x64: "4f9a1c5269aa17ebda5e6d3c2b89d6cbf36f7d2b22a0306e9ab98f25f95529c6",
@@ -243,6 +247,8 @@ function outputMissingOrOlder(outputPath: string, inputPaths: string[]): boolean
 		return statSync(inputPath).mtimeMs > outputMtime;
 	});
 }
+
+let zigProjects: Promise<unknown> | undefined;
 
 // TODO: setup file watchers
 try {
@@ -730,7 +736,9 @@ async function setup() {
 		vendorAsar(),
 		vendorWGPU(),
 	]);
-	await vendorZig(); // ziglang.org (not GitHub)
+	// On Linux the Zig projects need nothing else, so they compile while Chromium is downloaded and unpacked.
+	if (OS === "linux") zigProjects = vendorZig().then(buildZigProjects);
+	else await vendorZig(); // ziglang.org (not GitHub)
 	if (!CORE_ONLY_BUILD) {
 		await vendorRust(); // static.rust-lang.org
 		await vendorGo(); // go.dev
@@ -752,12 +760,15 @@ async function build() {
 	console.log("Building preload script...");
 	await buildPreload();
 
-	await Promise.all([
+	await Promise.all([zigProjects ?? buildZigProjects(), buildMainJs()]);
+}
+
+function buildZigProjects() {
+	return Promise.all([
 		buildSelfExtractor(),
 		buildCore(),
 		...(WEBVIEW_ONLY_BUILD ? [] : [buildUI()]),
 		buildLauncher(),
-		buildMainJs(),
 	]);
 }
 
@@ -1044,8 +1055,8 @@ async function copyToDist() {
 			await $`cp vendors/cef/Release/*.json dist/cef/`; // For vk_swiftshader_icd.json
 
 			// Strip debug symbols from CEF libraries to reduce file size
-			console.log("Stripping debug symbols from CEF libraries...");
-			await $`strip --strip-debug dist/cef/*.so dist/cef/*.so.* 2>/dev/null || true`;
+			console.log("Stripping symbols from CEF libraries...");
+			await $`strip --strip-unneeded dist/cef/*.so dist/cef/*.so.* 2>/dev/null || true`;
 
 			// Copy stripped CEF files to platform-specific directory
 			const platformCefDir = `dist-${OS}-${ARCH}/cef`;
@@ -1197,7 +1208,8 @@ async function installPackageDependencies() {
 		runInherited(comSpec, ["/D", "/S", "/C", "npm.cmd", "install"]);
 		return;
 	}
-	await $`npm install`;
+	// Only the Windows build uses the packages.
+	if (OS !== "linux") await $`npm install`;
 }
 
 
@@ -1272,9 +1284,14 @@ async function vendorZig() {
 		await $`mv vendors/zig-temp/${zigFolder}/zig.exe vendors/zig && mv vendors/zig-temp/${zigFolder}/lib vendors/zig/`;
 		await $`rm -rf vendors/zig-temp vendors/zig.zip`;
 	} else if (OS === "linux") {
-		const zigArch = ARCH === "arm64" ? "aarch64" : "x86_64";
-		const zigFolder = `zig-${zigArch}-linux-${ZIG_VERSION}`;
-		await $`mkdir -p vendors/zig && curl -fL --retry 5 https://ziglang.org/download/${ZIG_VERSION}/${zigFolder}.tar.xz | tar -xJ --strip-components=1 -C vendors/zig ${zigFolder}/zig ${zigFolder}/lib ${zigFolder}/doc`;
+		// `scripts/build-linux-in-docker.sh` names the real processor when Docker only translates for an Intel one.
+		const zigHost = process.env["ELECTROBUN_ZIG_HOST"] === "arm64" ? "arm64" : ARCH;
+		const zigFolder = `zig-${zigHost === "arm64" ? "aarch64" : "x86_64"}-linux-${ZIG_VERSION}`;
+		const archive = join("vendors", "zig.tar.xz");
+		await $`mkdir -p vendors/zig`;
+		await downloadZig(`${zigFolder}.tar.xz`, ZIG_LINUX_SHA256[zigHost], archive);
+		await $`tar -xJf ${archive} --strip-components=1 -C vendors/zig ${zigFolder}/zig ${zigFolder}/lib`;
+		rmSync(archive);
 	}
 
 	verifyVendoredZig();
@@ -2109,6 +2126,8 @@ async function vendorCEF() {
 			validateDownload("vendors/cef_temp.tar.bz2", "cef");
 			await $`tar -xjf vendors/cef_temp.tar.bz2 --strip-components=1 -C vendors/cef`;
 			await $`rm vendors/cef_temp.tar.bz2`;
+			// The library comes with its symbols, 1.2 GB that nothing needs. Without them every later step is faster.
+			await $`strip --strip-unneeded vendors/cef/Release/libcef.so vendors/cef/Release/libvk_swiftshader.so vendors/cef/Release/libvulkan.so.1`;
 			// Write version stamp so future builds can detect staleness
 			writeFileSync(
 				join(process.cwd(), "vendors", "cef", ".cef-version"),
@@ -2131,6 +2150,9 @@ async function vendorCEF() {
 		) {
 			console.log("Building CEF wrapper library for Linux...");
 			await $`cd vendors/cef && rm -rf build && mkdir -p build`;
+			// Joins the 220 small files in groups, because most of the time goes into the same headers.
+			// Unlike on macOS, this links nothing more: Chromium's functions still come from its own library.
+			const unity = ["-DCMAKE_UNITY_BUILD=ON", "-DCMAKE_UNITY_BUILD_BATCH_SIZE=32"];
 
 			if (ARCH === "arm64") {
 				// For ARM64, we need to modify CEF's cmake files to remove -m64 flags
@@ -2154,9 +2176,9 @@ async function vendorCEF() {
 					writeFileSync(cefVariablesPath, cefVariables);
 				}
 
-				await $`cd vendors/cef/build && "${CMAKE_BIN}" -DCEF_USE_SANDBOX=OFF -DCMAKE_BUILD_TYPE=Release -DPROJECT_ARCH=arm64 ..`;
+				await $`cd vendors/cef/build && "${CMAKE_BIN}" -DCEF_USE_SANDBOX=OFF -DCMAKE_BUILD_TYPE=Release -DPROJECT_ARCH=arm64 ${unity} ..`;
 			} else {
-				await $`cd vendors/cef/build && "${CMAKE_BIN}" -DCEF_USE_SANDBOX=OFF -DCMAKE_BUILD_TYPE=Release ..`;
+				await $`cd vendors/cef/build && "${CMAKE_BIN}" -DCEF_USE_SANDBOX=OFF -DCMAKE_BUILD_TYPE=Release ${unity} ..`;
 			}
 
 			await $`cd vendors/cef/build && make -j$(nproc) libcef_dll_wrapper`;
