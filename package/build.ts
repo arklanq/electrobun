@@ -363,6 +363,19 @@ function runInherited(command: string, args: string[], cwd = process.cwd()) {
 	}
 }
 
+/** Does not block, so the projects of `build` compile side by side, as on the other systems. */
+async function runZigOnWindows(args: string[], projectDir: string) {
+	const cwd = join(process.cwd(), "src", projectDir);
+	const child = Bun.spawn([PATH.zig.BIN, ...args], {
+		cwd,
+		stdio: ["inherit", "inherit", "inherit"],
+	});
+	const status = await child.exited;
+	if (status !== 0) {
+		throw new Error(`zig ${args.join(" ")} failed with exit status ${formatExitStatus(status)}\ncwd: ${cwd}`);
+	}
+}
+
 async function runZigBuild(
 	projectDir: string,
 	zigArgs: string[],
@@ -371,11 +384,7 @@ async function runZigBuild(
 	const optimizeArgs =
 		CHANNEL === "release" ? [`-Doptimize=${releaseOptimize}`] : [];
 	if (OS === "win") {
-		runInherited(
-			PATH.zig.BIN,
-			["build", ...optimizeArgs, ...zigArgs],
-			join(process.cwd(), "src", projectDir),
-		);
+		await runZigOnWindows(["build", ...optimizeArgs, ...zigArgs], projectDir);
 		return;
 	}
 
@@ -493,11 +502,19 @@ async function runMsvcCommand(command: string) {
 	}
 }
 
-function getWindowsCmakeGenerator() {
+async function getWindowsCmakeGenerator() {
 	// Prefer a toolchain-driven generator over the Visual Studio IDE generator.
 	// On CI we may have MSVC Build Tools + vcvarsall without a full VS instance
 	// that CMake can discover for `-G "Visual Studio 17 2022"`.
-	return VCVARSALL_PATH ? "NMake Makefiles" : "Visual Studio 17 2022";
+	if (!VCVARSALL_PATH) return "Visual Studio 17 2022";
+	// NMake compiles one file at a time. Ninja uses every core, and comes with the
+	// CMake of Visual Studio, whose environment has it on PATH.
+	try {
+		await runMsvcCommand("where ninja");
+		return "Ninja";
+	} catch {
+		return "NMake Makefiles";
+	}
 }
 
 function getWindowsCefWrapperLibPath() {
@@ -1959,7 +1976,7 @@ async function vendorCEF() {
 			// Clean and create build directory
 			await $`cd vendors/cef && powershell -command "if (Test-Path build) { Remove-Item -Recurse -Force build }"`;
 			await $`cd vendors/cef && mkdir build`;
-			const cmakeGenerator = getWindowsCmakeGenerator();
+			const cmakeGenerator = await getWindowsCmakeGenerator();
 			const generatorArgs =
 				cmakeGenerator === "Visual Studio 17 2022"
 					? `-G "${cmakeGenerator}" -A ${WINDOWS_TARGET.cmake}`
@@ -2625,7 +2642,7 @@ async function buildUI() {
 	// with a stack trace at the faulty line instead of corrupting memory
 	const optimize = CHANNEL === "release" ? "ReleaseSmall" : "ReleaseSafe";
 	if (OS === "win") {
-		runInherited(PATH.zig.BIN, ["build", `-Doptimize=${optimize}`, ...zigArgs], join(process.cwd(), "src", "ui-core"));
+		await runZigOnWindows(["build", `-Doptimize=${optimize}`, ...zigArgs], "ui-core");
 		return;
 	}
 	await $`cd src/ui-core && ../../vendors/zig/zig build -Doptimize=${optimize} ${zigArgs}`;
