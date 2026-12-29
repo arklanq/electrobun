@@ -13818,11 +13818,6 @@ ELECTROBUN_EXPORT void setWindowFullScreen(NSWindow *window, bool fullScreen) {
     });
 }
 
-// Full screen is already a window without borders over the whole screen here.
-ELECTROBUN_EXPORT void setWindowBorderless(NSWindow *window, bool borderless) {
-    setWindowFullScreen(window, borderless);
-}
-
 ELECTROBUN_EXPORT bool isWindowFullScreen(NSWindow *window) {
     HWND hwnd = reinterpret_cast<HWND>(window);
 

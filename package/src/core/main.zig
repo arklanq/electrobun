@@ -3480,13 +3480,6 @@ export fn setWindowFullScreen(window_id: u32, full_screen: bool) void {
     set_window_full_screen(window, full_screen);
 }
 
-export fn setWindowBorderless(window_id: u32, borderless: bool) void {
-    const SetWindowBorderlessFn = *const fn (WindowPtr, bool) callconv(.c) void;
-    const window = requireWindowPtr(window_id) orelse return;
-    const set_window_borderless = lookupNativeSymbol(SetWindowBorderlessFn, "setWindowBorderless") orelse return;
-    set_window_borderless(window, borderless);
-}
-
 export fn isWindowFullScreen(window_id: u32) bool {
     const IsWindowFullScreenFn = *const fn (WindowPtr) callconv(.c) bool;
     const window = lookupWindowPtr(window_id) orelse return false;

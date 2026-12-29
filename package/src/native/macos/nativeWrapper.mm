@@ -1151,13 +1151,6 @@ typedef void (*UIViewDestroyCallback)(void *);
 @property(nonatomic, assign) NSTimeInterval lastFullscreenDiagnosticTime;
 - (void)requestFullscreen:(BOOL)fullscreen forWindow:(NSWindow *)window;
 - (void)finishFullscreenTransitionForWindow:(NSWindow *)window;
-@property(nonatomic, assign) BOOL borderless;
-@property(nonatomic, assign) BOOL hasPendingBorderlessTarget;
-@property(nonatomic, assign) BOOL pendingBorderlessTarget;
-@property(nonatomic, assign) NSRect frameBeforeBorderless;
-@property(nonatomic, assign) NSWindowStyleMask styleBeforeBorderless;
-@property(nonatomic, strong) NSColor *backgroundBeforeBorderless;
-- (void)requestBorderless:(BOOL)borderless forWindow:(NSWindow *)window;
 @property(nonatomic, assign) double buttonPositionX;
 @property(nonatomic, assign) double buttonPositionY;
 @end
@@ -8065,15 +8058,6 @@ private:
 }
 @end
 
-// AppKit accepts a hidden menu bar only together with a hidden Dock, and shows
-// both again while another app is active.
-static void setMenuBarAndDockHidden(BOOL hidden) {
-  const NSApplicationPresentationOptions options =
-      NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar;
-  if (hidden) NSApp.presentationOptions |= options;
-  else NSApp.presentationOptions &= ~options;
-}
-
 @implementation WindowDelegate
 - (void)requestFullscreen:(BOOL)fullscreen forWindow:(NSWindow *)window {
   traceFullscreenState("request", self, window, (int)fullscreen);
@@ -8085,11 +8069,6 @@ static void setMenuBarAndDockHidden(BOOL hidden) {
   }
   BOOL current = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
   if (current != fullscreen) {
-    if (fullscreen) {
-      // Native fullscreen needs the window's own style and frame to return to.
-      self.hasPendingBorderlessTarget = NO;
-      [self applyBorderless:NO toWindow:window];
-    }
     traceFullscreenState("toggle-before", self, window, (int)fullscreen);
     [window toggleFullScreen:nil];
     traceFullscreenState("toggle-return", self, window, (int)fullscreen);
@@ -8107,63 +8086,10 @@ static void setMenuBarAndDockHidden(BOOL hidden) {
     self.fullscreenTransitioning = NO;
     if (self.hasPendingFullscreenTarget) {
       BOOL target = self.pendingFullscreenTarget;
-      BOOL current = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
       self.hasPendingFullscreenTarget = NO;
       [self requestFullscreen:target forWindow:window];
-      // The end of that transition comes back here.
-      if (current != target) return;
-    }
-    if (self.hasPendingBorderlessTarget) {
-      BOOL target = self.pendingBorderlessTarget;
-      self.hasPendingBorderlessTarget = NO;
-      [self requestBorderless:target forWindow:window];
     }
   });
-}
-// A borderless window covers its whole screen without a Space of its own.
-- (void)requestBorderless:(BOOL)borderless forWindow:(NSWindow *)window {
-  BOOL fullscreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
-  // The style must not change while the window is in native fullscreen or on
-  // its way there or back. `finishFullscreenTransitionForWindow` returns here.
-  if (self.fullscreenTransitioning || (fullscreen && borderless)) {
-    self.hasPendingBorderlessTarget = YES;
-    self.pendingBorderlessTarget = borderless;
-    if (borderless) [self requestFullscreen:NO forWindow:window];
-    return;
-  }
-  [self applyBorderless:borderless toWindow:window];
-}
-- (void)applyBorderless:(BOOL)borderless toWindow:(NSWindow *)window {
-  if (self.borderless == borderless) return;
-  self.borderless = borderless;
-  NSResponder *responder = window.firstResponder;
-  NSString *title = window.title;
-  BOOL wasKey = window.isKeyWindow;
-  if (borderless) {
-    self.frameBeforeBorderless = window.frame;
-    self.styleBeforeBorderless = window.styleMask;
-    self.backgroundBeforeBorderless = window.backgroundColor;
-    window.backgroundColor = NSColor.blackColor;
-    setMenuBarAndDockHidden(YES);
-    // The title bar goes first, because AppKit keeps a titled window below the
-    // menu bar.
-    window.styleMask &= ~(NSWindowStyleMaskTitled | NSWindowStyleMaskResizable);
-    [window setFrame:(window.screen ?: NSScreen.mainScreen).frame display:YES];
-  } else {
-    setMenuBarAndDockHidden(NO);
-    window.styleMask = self.styleBeforeBorderless;
-    window.backgroundColor = self.backgroundBeforeBorderless;
-    window.title = title;
-    [window setFrame:self.frameBeforeBorderless display:YES];
-  }
-  // The content can change its size without a resize of the window.
-  [self refitContentViewsForWindow:window];
-  // A new style replaces the window's frame view, which drops the focus.
-  if ([responder isKindOfClass:[NSView class]] &&
-      ((NSView *)responder).window == window) {
-    [window makeFirstResponder:responder];
-  }
-  if (wasKey) [window makeKeyAndOrderFront:nil];
 }
 - (void)windowWillEnterFullScreen:(NSNotification *)notification {
   self.fullscreenTransitioning = YES;
@@ -8177,13 +8103,11 @@ static void setMenuBarAndDockHidden(BOOL hidden) {
   traceFullscreenState("failed-enter", self, window);
   self.fullscreenTransitioning = NO;
   self.hasPendingFullscreenTarget = NO;
-  self.hasPendingBorderlessTarget = NO;
 }
 - (void)windowDidFailToExitFullScreen:(NSWindow *)window {
   traceFullscreenState("failed-exit", self, window);
   self.fullscreenTransitioning = NO;
   self.hasPendingFullscreenTarget = NO;
-  self.hasPendingBorderlessTarget = NO;
 }
 - (BOOL)windowShouldClose:(NSWindow *)sender {
   if (self.shouldCloseHandler) {
@@ -8195,9 +8119,7 @@ static void setMenuBarAndDockHidden(BOOL hidden) {
 - (void)windowWillClose:(NSNotification *)notification {
   traceFullscreenState("will-close", self, notification.object);
   self.hasPendingFullscreenTarget = NO;
-  self.hasPendingBorderlessTarget = NO;
   NSWindow *window = [notification object];
-  if (self.borderless) setMenuBarAndDockHidden(NO);
   if (self.closeHandler) {
     self.closeHandler(self.windowId);
   }
@@ -8206,16 +8128,9 @@ static void setMenuBarAndDockHidden(BOOL hidden) {
   ContainerView *containerView = (ContainerView *)window.contentView;
   if (![containerView isKindOfClass:[ContainerView class]])
     return;
-  // Beside the camera housing the screen stays black, as in native fullscreen.
-  electrobunRefitWindowViews(
-      window, containerView.abstractViews,
-      self.borderless ? window.screen.safeAreaInsets.top : 0);
+  electrobunRefitWindowViews(window, containerView.abstractViews);
 }
 - (void)windowDidChangeScreen:(NSNotification *)notification {
-  NSWindow *window = notification.object;
-  if (self.borderless && window.screen) {
-    [window setFrame:window.screen.frame display:YES];
-  }
   [self refitContentViewsForWindow:notification.object];
 }
 - (void)windowDidChangeBackingProperties:(NSNotification *)notification {
@@ -9589,13 +9504,6 @@ extern "C" void unmaximizeWindow(NSWindow *window) {
 extern "C" bool isWindowMaximized(NSWindow *window) {
   return runOnMainThreadSyncBool(^{
     return [window isZoomed] ? true : false;
-  });
-}
-
-extern "C" void setWindowBorderless(NSWindow *window, bool borderless) {
-  runOnMainThreadSyncVoid(^{
-    [(WindowDelegate *)window.delegate requestBorderless:borderless
-                                               forWindow:window];
   });
 }
 

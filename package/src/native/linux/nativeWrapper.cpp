@@ -12347,12 +12347,6 @@ ELECTROBUN_EXPORT void setWindowFullScreen(void* window, bool fullScreen) {
     });
 }
 
-// `_NET_WM_STATE_FULLSCREEN` is already a window without borders over the whole
-// screen, without a change of the display's mode.
-ELECTROBUN_EXPORT void setWindowBorderless(void* window, bool borderless) {
-    setWindowFullScreen(window, borderless);
-}
-
 ELECTROBUN_EXPORT bool isWindowFullScreen(void* window) {
     if (!window) return false;
 

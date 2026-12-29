@@ -233,10 +233,6 @@ const core = (() => {
 				args: [FFIType.u32, FFIType.bool],
 				returns: FFIType.void,
 			},
-			setWindowBorderless: {
-				args: [FFIType.u32, FFIType.bool],
-				returns: FFIType.void,
-			},
 			isWindowFullScreen: {
 				args: [FFIType.u32],
 				returns: FFIType.bool,
@@ -1763,17 +1759,6 @@ const _ffiImpl = {
 			}
 
 			core_.symbols.setWindowFullScreen(winId, fullScreen);
-		},
-
-		setWindowBorderless: (params: { winId: number; borderless: boolean }) => {
-			const { winId, borderless } = params;
-			const windowPtr = getWindowPtr(winId);
-
-			if (!windowPtr) {
-				throw `Can't set borderless. Window no longer exists`;
-			}
-
-			core_.symbols.setWindowBorderless(winId, borderless);
 		},
 
 		isWindowFullScreen: (params: { winId: number }): boolean => {
