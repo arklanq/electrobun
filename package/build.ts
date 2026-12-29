@@ -113,6 +113,24 @@ const macosClangTargetFlags = [
 // Note: We want all binaries in /dist to be extensionless to simplify our cross platform code
 // (no .exe on windows)
 
+// The release for macOS that apps with only web pages need. Its steps run side by side, and it leaves out the native UI
+// engine and the unattended installer, which such apps never use.
+const MACOS_CORE_RELEASE =
+	OS === "macos" && ARCH === "arm64" && CORE_ONLY_BUILD && CHANNEL === "release";
+
+// ziglang.org sends about 1 MB/s to GitHub's runners, so its community mirrors come first
+// (https://ziglang.org/download/community-mirrors.txt). The checksums are from https://ziglang.org/download/index.json.
+const ZIG_SOURCES = [
+	"https://pkg.hexops.org/zig",
+	"https://zigmirror.com",
+	"https://pkg.earth/zig",
+	`https://ziglang.org/download/${ZIG_VERSION}`,
+];
+const ZIG_MACOS_SHA256 = {
+	arm64: "b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a",
+	x64: "4f9a1c5269aa17ebda5e6d3c2b89d6cbf36f7d2b22a0306e9ab98f25f95529c6",
+};
+
 // PATHS
 const PATH = {
 	zig: {
@@ -239,8 +257,12 @@ try {
 		console.log("Building for npm (JS/TS files only)...");
 		await buildForNpm();
 	} else {
-		await setup();
-		await build();
+		if (MACOS_CORE_RELEASE) {
+			await buildMacCoreRelease();
+		} else {
+			await setup();
+			await build();
+		}
 		await copyToDist();
 	}
 } catch (err) {
@@ -734,6 +756,19 @@ async function build() {
 	]);
 }
 
+/** `setup` and `build` for `MACOS_CORE_RELEASE`: each step waits only for what it needs. */
+async function buildMacCoreRelease() {
+	await checkDependencies();
+	await createDistFolder();
+	await Promise.all([
+		vendorBsdiff(),
+		vendorZstd(),
+		vendorZig().then(buildMacZigParts),
+		Promise.all([vendorAsar(), vendorWGPU(), vendorCEF()]).then(buildNative),
+		installPackageDependencies().then(buildPreload).then(buildMainJs),
+	]);
+}
+
 async function buildForNpm() {
 	console.log("Creating dist folder for npm...");
 	await createDistFolder();
@@ -813,7 +848,9 @@ async function copyToDist() {
 	// Zig launcher for all platforms
 	cpSync(`src/launcher/zig-out/bin/launcher${binExt}`, `dist/launcher${binExt}`, { force: true });
 	cpSync(`src/extractor/zig-out/bin/extractor${binExt}`, `dist/extractor${binExt}`, { force: true });
-	cpSync(`src/extractor/zig-out/bin/headless-installer${binExt}`, `dist/headless-installer${binExt}`, { force: true });
+	if (!MACOS_CORE_RELEASE) {
+		cpSync(`src/extractor/zig-out/bin/headless-installer${binExt}`, `dist/headless-installer${binExt}`, { force: true });
+	}
 	const coreLibName =
 		OS === "win"
 			? "ElectrobunCore.dll"
@@ -825,7 +862,9 @@ async function copyToDist() {
 	const uiLibName =
 		OS === "win" ? "ElectrobunUI.dll" : OS === "macos" ? "libElectrobunUI.dylib" : "libElectrobunUI.so";
 	// like the core, Zig installs the Windows DLL in bin (lib holds the import library)
-	cpSync(join("src", "ui-core", "zig-out", coreLibSourceDir, uiLibName), join("dist", uiLibName), { force: true });
+	if (!MACOS_CORE_RELEASE) {
+		cpSync(join("src", "ui-core", "zig-out", coreLibSourceDir, uiLibName), join("dist", uiLibName), { force: true });
+	}
 	// Copy bsdiff/bspatch from vendored zig-bsdiff
 	cpSync(`vendors/zig-bsdiff/bsdiff${binExt}`, `dist/bsdiff${binExt}`, { force: true });
 	cpSync(`vendors/zig-bsdiff/bspatch${binExt}`, `dist/bspatch${binExt}`, { force: true });
@@ -1044,6 +1083,12 @@ async function copyToDist() {
 		productVersion: ELECTROBUN_VERSION,
 		target: nativeDevkitTarget(OS, ARCH),
 	});
+	if (MACOS_CORE_RELEASE) {
+		// Hutch refuses a devkit without a file that its manifest names.
+		const { runtime } = nativeDevkitManifest.layout;
+		delete runtime.headlessInstaller;
+		runtime.wgpuAuxiliaryLibraries = [];
+	}
 	writeFileSync(
 		join("dist", NATIVE_DEVKIT_MANIFEST_FILENAME),
 		serializeNativeDevkitManifest(nativeDevkitManifest),
@@ -1161,6 +1206,26 @@ function verifyVendoredZig() {
 	}
 }
 
+/** Takes the archive from the first source that is fast enough and sends the right file. */
+async function downloadZig(name: string, sha256: string, destination: string) {
+	for (const source of ZIG_SOURCES) {
+		// Only the last source may be slow.
+		const limits =
+			source === ZIG_SOURCES.at(-1)
+				? ["--retry", "5"]
+				: ["--connect-timeout", "5", "--speed-limit", "2000000", "--speed-time", "5"];
+		const { exitCode } = await $`curl -fsSL ${limits} ${source}/${name} -o ${destination}`.nothrow();
+		if (exitCode !== 0) continue;
+		const actual = createHash("sha256").update(readFileSync(destination)).digest("hex");
+		if (actual === sha256) {
+			console.log(`✓ Zig ${ZIG_VERSION} downloaded from ${source}`);
+			return;
+		}
+		console.warn(`${source} sent ${name} with a wrong checksum: ${actual}`);
+	}
+	throw new Error(`${name} could not be downloaded.`);
+}
+
 async function vendorZig() {
 	const zigDir = join(process.cwd(), "vendors", "zig");
 	const zigVersionFile = join(zigDir, ".zig-version");
@@ -1185,7 +1250,11 @@ async function vendorZig() {
 	if (OS === "macos") {
 		const zigArch = ARCH === "arm64" ? "aarch64" : "x86_64";
 		const zigFolder = `zig-${zigArch}-macos-${ZIG_VERSION}`;
-		await $`mkdir -p vendors/zig && curl -fL --retry 5 https://ziglang.org/download/${ZIG_VERSION}/${zigFolder}.tar.xz | tar -xJ --strip-components=1 -C vendors/zig ${zigFolder}/zig ${zigFolder}/lib ${zigFolder}/doc`;
+		const archive = join("vendors", "zig.tar.xz");
+		await $`mkdir -p vendors/zig`;
+		await downloadZig(`${zigFolder}.tar.xz`, ZIG_MACOS_SHA256[ARCH], archive);
+		await $`tar -xJf ${archive} --strip-components=1 -C vendors/zig ${zigFolder}/zig ${zigFolder}/lib ${zigFolder}/doc`;
+		rmSync(archive);
 	} else if (OS === "win") {
 		// Compiler architecture follows the host, independently of --arch.
 		const zigArch = ZIG_HOST_ARCH === "arm64" ? "aarch64" : "x86_64";
@@ -1754,7 +1823,8 @@ async function buildMacCefWrapper(): Promise<string> {
 
 	rmSync(buildDir, { recursive: true, force: true });
 	mkdirSync(buildDir, { recursive: true });
-	await $`cd ${buildDir} && "${CMAKE_BIN}" -DPROJECT_ARCH=${buildArch} -DCMAKE_OSX_ARCHITECTURES=${buildArch} -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOS_DEPLOYMENT_TARGET} .. && make -j8 libcef_dll_wrapper`;
+	const precompiledHeaders = join(process.cwd(), "scripts", "cef-precompiled-headers.cmake");
+	await $`cd ${buildDir} && "${CMAKE_BIN}" -DPROJECT_ARCH=${buildArch} -DCMAKE_OSX_ARCHITECTURES=${buildArch} -DCMAKE_BUILD_TYPE=Release -DCMAKE_PROJECT_INCLUDE=${precompiledHeaders} -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOS_DEPLOYMENT_TARGET} .. && make -j8 libcef_dll_wrapper`;
 
 	if (!existsSync(wrapperPath)) {
 		throw new Error(`CEF wrapper library not found at ${wrapperPath}`);
@@ -2602,6 +2672,33 @@ async function buildNative() {
 			throw error;
 		}
 	}
+}
+
+/**
+ * The launcher, the core and the installer for `MACOS_CORE_RELEASE`. `zig build` would first compile its own build system,
+ * on one core and for longer than all three take, so these are the commands it runs (`zig build --verbose`).
+ */
+async function buildMacZigParts() {
+	console.log(`Building the launcher, ElectrobunCore and the extractor for ${OS} ${ARCH}...`);
+	const sdk = runCaptured("xcrun", ["--sdk", "macosx", "--show-sdk-path"]).trim();
+	const target = ["-target", macosZigTarget(ARCH), "-mcpu", "baseline"];
+	const compile = async (project: string, output: string, command: string[]) => {
+		const folder = join("src", project);
+		mkdirSync(join(folder, "zig-out", output, ".."), { recursive: true });
+		await $`cd ${folder} && ${PATH.zig.BIN} ${command} -Mroot=main.zig -lc --cache-dir .zig-cache -femit-bin=${join("zig-out", output)}`;
+	};
+	await Promise.all([
+		compile("launcher", "bin/launcher", ["build-exe", "-Osmall", ...target, "--name", "launcher"]),
+		compile("core", "lib/libElectrobunCore.dylib", [
+			"build-lib", "-dynamic", "-cflags", "-std=c11", "--", "updater_spawn.c", "-Osmall", ...target,
+			"--name", "ElectrobunCore", "-install_name", "@rpath/libElectrobunCore.dylib",
+		]),
+		compile("extractor", "bin/extractor", [
+			"build-exe", "-cflags", "-fobjc-arc", "--", "macos_uninstall_prompt.m", "-Ofast", ...target,
+			"-isystem", join(sdk, "usr/include"), "-iframework", join(sdk, "System/Library/Frameworks"),
+			"-L", join(sdk, "usr/lib"), "-framework", "AppKit", "--name", "extractor",
+		]),
+	]);
 }
 
 async function buildLauncher() {
