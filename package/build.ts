@@ -122,6 +122,7 @@ const MACOS_CORE_RELEASE =
 	OS === "macos" && ARCH === "arm64" && CORE_ONLY_BUILD && CHANNEL === "release";
 // The other systems leave out the same two parts when asked.
 const WEBVIEW_ONLY_BUILD = MACOS_CORE_RELEASE || args["webview-only"] || false;
+const WINDOWS_WEBVIEW_RELEASE = OS === "win" && WEBVIEW_ONLY_BUILD && CORE_ONLY_BUILD && CHANNEL === "release";
 
 // ziglang.org sends about 1 MB/s to GitHub's runners, so its community mirrors come first
 // (https://ziglang.org/download/community-mirrors.txt). The checksums are from https://ziglang.org/download/index.json.
@@ -138,6 +139,10 @@ const ZIG_LINUX_SHA256 = {
 const ZIG_MACOS_SHA256 = {
 	arm64: "b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a",
 	x64: "4f9a1c5269aa17ebda5e6d3c2b89d6cbf36f7d2b22a0306e9ab98f25f95529c6",
+};
+const ZIG_WINDOWS_SHA256 = {
+	arm64: "0a59d91fa1cb40cf068e9b0954434ce973500c7a2ea749f1e01af62cdab52d26",
+	x64: "b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428",
 };
 
 // PATHS
@@ -270,6 +275,8 @@ try {
 	} else {
 		if (MACOS_CORE_RELEASE) {
 			await buildMacCoreRelease();
+		} else if (WINDOWS_WEBVIEW_RELEASE) {
+			await buildWindowsWebviewRelease();
 		} else {
 			await setup();
 			await build();
@@ -382,30 +389,18 @@ function runCaptured(command: string, args: string[]) {
 	return String(result.stdout || "");
 }
 
-function runInherited(command: string, args: string[], cwd = process.cwd()) {
-	const result = spawnSync(command, args, {
-		cwd,
-		stdio: "inherit",
-	});
-	if (result.error) throw result.error;
-	if (result.status !== 0) {
-		throw new Error(
-			`${[command, ...args].map((value) => JSON.stringify(value)).join(" ")} failed with ${result.signal ? `signal ${result.signal}` : `exit status ${formatExitStatus(result.status)}`}\n` +
-				`cwd: ${cwd}`,
-		);
-	}
-}
-
-/** Does not block, so the projects of `build` compile side by side, as on the other systems. */
-async function runZigOnWindows(args: string[], projectDir: string) {
-	const cwd = join(process.cwd(), "src", projectDir);
-	const child = Bun.spawn([PATH.zig.BIN, ...args], {
+/** Does not block, so independent steps run side by side. */
+async function runInherited(command: string, args: string[], cwd = process.cwd()) {
+	const child = Bun.spawn([command, ...args], {
 		cwd,
 		stdio: ["inherit", "inherit", "inherit"],
 	});
 	const status = await child.exited;
 	if (status !== 0) {
-		throw new Error(`zig ${args.join(" ")} failed with exit status ${formatExitStatus(status)}\ncwd: ${cwd}`);
+		throw new Error(
+			`${[command, ...args].map((value) => JSON.stringify(value)).join(" ")} failed with exit status ${formatExitStatus(status)}\n` +
+				`cwd: ${cwd}`,
+		);
 	}
 }
 
@@ -417,7 +412,7 @@ async function runZigBuild(
 	const optimizeArgs =
 		CHANNEL === "release" ? [`-Doptimize=${releaseOptimize}`] : [];
 	if (OS === "win") {
-		await runZigOnWindows(["build", ...optimizeArgs, ...zigArgs], projectDir);
+		await runInherited(PATH.zig.BIN, ["build", ...optimizeArgs, ...zigArgs], join(process.cwd(), "src", projectDir));
 		return;
 	}
 
@@ -515,7 +510,7 @@ async function runMsvcCommand(command: string) {
 	writeFileSync(tempBat, batContent);
 
 	try {
-		runInherited(comSpec, ["/D", "/S", "/C", ".\\build.cmd"], tempDir);
+		await runInherited(comSpec, ["/D", "/S", "/C", ".\\build.cmd"], tempDir);
 	} finally {
 		// Windows can retain the child process' working-directory handle for a
 		// short interval after cmd.exe exits. Retry so that transient FileBusy
@@ -782,6 +777,21 @@ async function buildMacCoreRelease() {
 		vendorZig().then(buildMacZigParts),
 		Promise.all([vendorAsar(), vendorWGPU(), vendorCEF()]).then(buildNative),
 		installPackageDependencies().then(buildPreload).then(buildMainJs),
+	]);
+}
+
+/** `setup` and `build` for `WINDOWS_WEBVIEW_RELEASE`: each step waits only for what it needs. */
+async function buildWindowsWebviewRelease() {
+	await checkDependencies();
+	await createDistFolder();
+	await Promise.all([
+		vendorBsdiff(),
+		vendorZstd(),
+		vendorAsar(),
+		vendorZig().then(buildWindowsZigParts),
+		Promise.all([vendorWGPU(), vendorCEF(), vendorWebview2()]).then(buildNative),
+		buildPreload(),
+		buildMainJs(),
 	]);
 }
 
@@ -1205,7 +1215,7 @@ async function installPackageDependencies() {
 		const comSpec =
 			process.env["ComSpec"] ??
 			join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "cmd.exe");
-		runInherited(comSpec, ["/D", "/S", "/C", "npm.cmd", "install"]);
+		await runInherited(comSpec, ["/D", "/S", "/C", "npm.cmd", "install"]);
 		return;
 	}
 	// Only the Windows build uses the packages.
@@ -1277,10 +1287,14 @@ async function vendorZig() {
 		const zigArch = ZIG_HOST_ARCH === "arm64" ? "aarch64" : "x86_64";
 		const zigFolder = `zig-${zigArch}-windows-${ZIG_VERSION}`;
 		await $`rm -rf vendors/zig-temp vendors/zig.zip`;
-		await $`mkdir -p vendors/zig vendors/zig-temp && curl -fL --retry 5 https://ziglang.org/download/${ZIG_VERSION}/${zigFolder}.zip -o vendors/zig.zip`;
+		await $`mkdir -p vendors/zig vendors/zig-temp`;
+		await downloadZig(`${zigFolder}.zip`, ZIG_WINDOWS_SHA256[ZIG_HOST_ARCH], "vendors/zig.zip");
 		// Use Windows' native bsdtar, independent of inherited PowerShell modules.
 		// Relative argv paths also keep Unicode checkout paths in the native cwd.
-		runInherited(systemTarBinary(), ["-xf", "vendors/zig.zip", "-C", "vendors/zig-temp"]);
+		// Nearly half of the 19,500 files are the C libraries of other systems.
+		const otherSystems = ["glibc", "musl", "wasi", "darwin", "freebsd", "netbsd", "openbsd", "include/*-linux-*"];
+		const excluded = otherSystems.flatMap((name) => ["--exclude", `*/lib/libc/${name}`]);
+		await runInherited(systemTarBinary(), ["-xf", "vendors/zig.zip", "-C", "vendors/zig-temp", ...excluded]);
 		await $`mv vendors/zig-temp/${zigFolder}/zig.exe vendors/zig && mv vendors/zig-temp/${zigFolder}/lib vendors/zig/`;
 		await $`rm -rf vendors/zig-temp vendors/zig.zip`;
 	} else if (OS === "linux") {
@@ -1344,7 +1358,7 @@ async function vendorRust() {
 		await $`curl --fail --location --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 300 --connect-timeout 30 --max-time 180 "${rustUrl}" --output "${tempTarball}"`;
 		validateDownload(tempTarball, "rust");
 
-		runInherited(systemTarBinary(), ["-xJf", tempTarball, "-C", tempExtractDir]);
+		await runInherited(systemTarBinary(), ["-xJf", tempTarball, "-C", tempExtractDir]);
 		const extractedDir = join(tempExtractDir, rustFolder);
 		const installScript = join(extractedDir, "install.sh");
 		if (!existsSync(installScript)) {
@@ -1430,7 +1444,7 @@ async function vendorGo() {
 		validateDownload(tempArchive, "go");
 
 		if (OS === "win") {
-			runInherited(systemTarBinary(), ["-xf", tempArchive, "-C", "vendors"]);
+			await runInherited(systemTarBinary(), ["-xf", tempArchive, "-C", "vendors"]);
 		} else {
 			await $`tar -xzf "${tempArchive}" -C vendors`;
 		}
@@ -1525,7 +1539,7 @@ async function vendorOdin() {
 
 		mkdirSync(tempExtractDir, { recursive: true });
 		if (OS === "win") {
-			runInherited(systemTarBinary(), ["-xf", tempArchive, "-C", tempExtractDir]);
+			await runInherited(systemTarBinary(), ["-xf", tempArchive, "-C", tempExtractDir]);
 		} else {
 			await $`tar -xzf "${tempArchive}" -C "${tempExtractDir}"`;
 		}
@@ -1588,7 +1602,7 @@ async function vendorBsdiff() {
 			tempTarball,
 			"zig-bsdiff",
 		);
-		runInherited(systemTarBinary(), ["-xzf", tempTarball, "-C", "vendors/zig-bsdiff"]);
+		await runInherited(systemTarBinary(), ["-xzf", tempTarball, "-C", "vendors/zig-bsdiff"]);
 
 		if (!existsSync(bsdiffBin) || !existsSync(bspatchBin)) {
 			throw new Error(`Binaries not found after extraction: ${bsdiffDir}`);
@@ -1638,7 +1652,7 @@ async function vendorZstd() {
 			tempTarball,
 			"zig-zstd",
 		);
-		runInherited(systemTarBinary(), ["-xzf", tempTarball, "-C", "vendors/zig-zstd"]);
+		await runInherited(systemTarBinary(), ["-xzf", tempTarball, "-C", "vendors/zig-zstd"]);
 
 		if (!existsSync(zstdBin)) {
 			throw new Error(`Binary not found after extraction: ${zstdDir}`);
@@ -1708,7 +1722,7 @@ async function vendorWGPU() {
 
 		await $`rm -rf "${tempExtractDir}"`;
 		await $`mkdir -p "${tempExtractDir}"`;
-		runInherited(systemTarBinary(), ["-xzf", tempTarball, "-C", tempExtractDir]);
+		await runInherited(systemTarBinary(), ["-xzf", tempTarball, "-C", tempExtractDir]);
 
 		const extracted = readdirSync(tempExtractDir);
 		if (extracted.length === 1) {
@@ -1789,7 +1803,7 @@ async function vendorAsar() {
 				tempTarball,
 				"zig-asar",
 			);
-			runInherited(systemTarBinary(), ["-xzf", tempTarball, "-C", asarDir]);
+			await runInherited(systemTarBinary(), ["-xzf", tempTarball, "-C", asarDir]);
 
 			const missingFiles = requiredFiles.filter((f) => !existsSync(f));
 			if (missingFiles.length > 0) {
@@ -2038,7 +2052,7 @@ async function vendorCEF() {
 			);
 
 			try {
-				runInherited(systemTarBinary(), ["-xjf", tempPath, "--strip-components=1", "-C", "vendors/cef"]);
+				await runInherited(systemTarBinary(), ["-xjf", tempPath, "--strip-components=1", "-C", "vendors/cef"]);
 			} finally {
 				rmSync(tempPath, { force: true });
 			}
@@ -2069,16 +2083,19 @@ async function vendorCEF() {
 			await $`cd vendors/cef && powershell -command "if (Test-Path build) { Remove-Item -Recurse -Force build }"`;
 			await $`cd vendors/cef && mkdir build`;
 			const cmakeGenerator = await getWindowsCmakeGenerator();
+			// CMake reads a backslash as an escape.
+			const joinSources = join(process.cwd(), "scripts", "cef-wrapper-windows.cmake").replaceAll("\\", "/");
 			const generatorArgs =
 				cmakeGenerator === "Visual Studio 17 2022"
 					? `-G "${cmakeGenerator}" -A ${WINDOWS_TARGET.cmake}`
-					: `-G "${cmakeGenerator}"`;
+					: // With Ninja CMake would take a GCC from PATH first.
+						`-G "${cmakeGenerator}" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl`;
 
 			// Generate the CEF wrapper project with sandbox disabled.
 			// When vcvarsall is available, prefer an MSVC toolchain generator that
 			// does not require a full Visual Studio IDE instance to be discoverable.
 			await runMsvcCommand(
-				`cd vendors\\cef\\build && "${CMAKE_BIN}" ${generatorArgs} -DPROJECT_ARCH=${ARCH === "arm64" ? "arm64" : "x86_64"} -DCEF_USE_SANDBOX=OFF -DCMAKE_BUILD_TYPE=Release ..`,
+				`cd vendors\\cef\\build && "${CMAKE_BIN}" ${generatorArgs} -DPROJECT_ARCH=${ARCH === "arm64" ? "arm64" : "x86_64"} -DCEF_USE_SANDBOX=OFF -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PROJECT_INCLUDE=${joinSources}" ..`,
 			);
 			// Build the wrapper library only.
 			await runMsvcCommand(
@@ -2728,6 +2745,36 @@ async function buildMacZigParts() {
 	]);
 }
 
+/**
+ * The launcher, the core and the installer for `WINDOWS_WEBVIEW_RELEASE`, compiled directly for the same reason as in
+ * `buildMacZigParts`.
+ */
+async function buildWindowsZigParts() {
+	console.log(`Building the launcher, ElectrobunCore and the extractor for ${OS} ${ARCH}...`);
+	const target = ["-target", WINDOWS_TARGET.zig, "-mcpu", "baseline"];
+	const compile = async (project: string, output: string, command: string[]) => {
+		const folder = join(process.cwd(), "src", project);
+		mkdirSync(join(folder, "zig-out", "bin"), { recursive: true });
+		await runInherited(
+			PATH.zig.BIN,
+			[...command, "-Mroot=main.zig", "-lc", "--cache-dir", ".zig-cache", `-femit-bin=${join("zig-out", "bin", output)}`],
+			folder,
+		);
+	};
+	const program = ["build-exe", "-fentry=mainCRTStartup", "--subsystem", "windows"];
+	await Promise.all([
+		compile("launcher", "launcher.exe", [...program, "-Osmall", ...target, "--name", "launcher"]),
+		compile("core", "ElectrobunCore.dll", [
+			"build-lib", "-dynamic", "-cflags", "-std=c11", "--", "updater_spawn.c", "-Osmall", ...target,
+			"--name", "ElectrobunCore",
+		]),
+		compile("extractor", "extractor.exe", [
+			...program, "windows_uninstall_prompt.c", "extractor.manifest",
+			"-lcomctl32", "-lshell32", "-lole32", "-lgdi32", "-Ofast", ...target, "--name", "extractor",
+		]),
+	]);
+}
+
 async function buildLauncher() {
 	console.log(`Building launcher for ${OS} ${ARCH}...`);
 
@@ -2766,7 +2813,7 @@ async function buildUI() {
 	// with a stack trace at the faulty line instead of corrupting memory
 	const optimize = CHANNEL === "release" ? "ReleaseSmall" : "ReleaseSafe";
 	if (OS === "win") {
-		await runZigOnWindows(["build", `-Doptimize=${optimize}`, ...zigArgs], "ui-core");
+		await runInherited(PATH.zig.BIN, ["build", `-Doptimize=${optimize}`, ...zigArgs], join(process.cwd(), "src", "ui-core"));
 		return;
 	}
 	await $`cd src/ui-core && ../../vendors/zig/zig build -Doptimize=${optimize} ${zigArgs}`;
