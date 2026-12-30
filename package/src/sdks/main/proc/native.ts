@@ -3256,7 +3256,8 @@ export const Screen = {
 	 * system; fractional origins are aligned down to the logical pixel grid.
 	 * On Wayland, the first call starts the desktop's monitor-sharing portal and
 	 * returns null until the user approves a monitor and its first frame arrives.
-	 * Returns null when capture is unavailable or the rectangle is invalid.
+	 * Returns null when capture is unavailable, always on macOS, or the rectangle
+	 * is invalid.
 	 */
 	captureRegion: (rectangle: Rectangle): Uint8Array | null => {
 		const { x, y, width, height } = rectangle;
