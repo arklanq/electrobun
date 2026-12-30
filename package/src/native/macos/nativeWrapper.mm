@@ -114,6 +114,7 @@ static bool debugLogEnabled() {
 #include "../shared/permissions.h"
 #include "../shared/permissions_cef.h"
 #include "../shared/preload_script.h"
+#include "../shared/resource_skip.h"
 #include "../shared/shutdown_guard.h"
 #include "../shared/thread_safe_map.h"
 #include "../shared/views_url.h"
@@ -7395,11 +7396,18 @@ public:
 
     response->SetMimeType(mimeType_);
     response->SetStatus(200);
-    response_length = responseData_.size();
+    // Without the bytes that Skip() left out for a Range header.
+    response_length = responseData_.size() - offset_;
 
     CefResponse::HeaderMap headers;
     headers.insert(std::make_pair("Access-Control-Allow-Origin", "*"));
     response->SetHeaderMap(headers);
+  }
+
+  bool Skip(int64_t bytes_to_skip, int64_t &bytes_skipped,
+            CefRefPtr<CefResourceSkipCallback> callback) override {
+    return electrobun::skipResourceBytes(responseData_.size(), offset_,
+                                         bytes_to_skip, bytes_skipped);
   }
 
   bool Read(void *data_out, int bytes_to_read, int &bytes_read,

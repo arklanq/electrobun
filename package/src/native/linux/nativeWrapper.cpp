@@ -64,6 +64,7 @@
 #include "../shared/asar.h"
 #include "../shared/config.h"
 #include "../shared/preload_script.h"
+#include "../shared/resource_skip.h"
 #include "../shared/webview_storage.h"
 #include "../shared/navigation_rules.h"
 #include "../shared/thread_safe_map.h"
@@ -831,9 +832,14 @@ public:
         headers.emplace("Access-Control-Allow-Origin", "*");
         headers.emplace("X-Content-Type-Options", "nosniff");
         response->SetHeaderMap(headers);
-        response_length = data_.length();
+        // Without the bytes that Skip() left out for a Range header.
+        response_length = static_cast<int64_t>(data_.length() - offset_);
     }
     
+    bool Skip(int64_t bytes_to_skip, int64_t& bytes_skipped, CefRefPtr<CefResourceSkipCallback> callback) override {
+        return electrobun::skipResourceBytes(data_.size(), offset_, bytes_to_skip, bytes_skipped);
+    }
+
     bool Read(void* data_out, int bytes_to_read, int& bytes_read, CefRefPtr<CefResourceReadCallback> callback) override {
         bool has_data = false;
         bytes_read = 0;
