@@ -7649,15 +7649,13 @@ ELECTROBUN_EXPORT void* createGTKWindow(uint32_t windowId, double x, double y, d
   
         
         
+        // Match the channel-specific StartupWMClass emitted by Hutch. GTK gives
+        // these two names to every window it creates.
+        g_set_prgname(g_electrobunWindowClass.c_str());
+        gdk_set_program_class(g_electrobunWindowClass.c_str());
         GtkWidget* window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
        
         gtk_window_set_title(GTK_WINDOW(window), title);
-        
-        // Match the channel-specific StartupWMClass emitted by Hutch.
-        gtk_window_set_wmclass(
-            GTK_WINDOW(window),
-            g_electrobunWindowClass.c_str(),
-            g_electrobunWindowClass.c_str());
         
         gtk_window_set_default_size(GTK_WINDOW(window), (int)width, (int)height);
        

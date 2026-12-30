@@ -56,6 +56,6 @@ int main() {
 			source.match(/g_electrobunWindowClass\.c_str\(\)/g)?.length,
 		).toBeGreaterThanOrEqual(4);
 		expect(source).toContain("XSetClassHint");
-		expect(source).toContain("gtk_window_set_wmclass");
+		expect(source).toContain("gdk_set_program_class");
 	});
 });
