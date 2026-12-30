@@ -9545,10 +9545,12 @@ static uint32_t uiModifiers() {
     return mods;
 }
 
+extern "C++" {
 static std::string uiUtf8(const std::wstring& s) {
     std::string out;
     if (!electrobun::wideToUtf8(s, out)) out.clear();
     return out;
+}
 }
 
 // ---- frames ----
@@ -9753,12 +9755,14 @@ static void uiUpdateImeWindow(WGPUView* view) {
     ImmReleaseContext(view->hwnd, imc);
 }
 
+extern "C++" {
 static std::wstring uiImeString(HIMC imc, DWORD kind) {
     const LONG bytes = ImmGetCompositionStringW(imc, kind, nullptr, 0);
     if (bytes <= 0) return L"";
     std::wstring s(bytes / sizeof(wchar_t), L'\0');
     ImmGetCompositionStringW(imc, kind, s.data(), bytes);
     return s;
+}
 }
 
 static void uiSetMarkedText(WGPUView* view, const std::wstring& text, size_t caret) {
@@ -9853,6 +9857,7 @@ static bool uiIsModifierKey(UINT vk) {
 
 // The text a key produces with the given keyboard state, without touching
 // the layout's dead-key state (flag 0x4). Dead keys report "Dead".
+extern "C++" {
 static std::string uiKeyText(UINT vk, UINT scanCode, BYTE* state) {
     wchar_t buf[8] = {};
     const int n = ToUnicodeEx(vk, scanCode, state, buf, 8, 0x4, GetKeyboardLayout(0));
@@ -9863,6 +9868,7 @@ static std::string uiKeyText(UINT vk, UINT scanCode, BYTE* state) {
         if (c < 0x20 || c == 0x7f) return "";
     }
     return uiUtf8(text);
+}
 }
 
 static void uiHandleKey(WGPUView* view, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -11364,8 +11370,6 @@ static bool drainD3D11Context(ID3D11Device* device, ID3D11DeviceContext* context
     }
 }
 
-} // extern "C++"
-
 static std::wstring getExecutableDirW() {
     wchar_t buffer[MAX_PATH];
     DWORD len = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
@@ -11375,6 +11379,8 @@ static std::wstring getExecutableDirW() {
     if (pos == std::wstring::npos) return L".";
     return path.substr(0, pos);
 }
+
+} // extern "C++"
 
 static HMODULE loadWgpuLibrary() {
     if (wgpuLibHandle) return wgpuLibHandle;
