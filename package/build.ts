@@ -2091,11 +2091,12 @@ async function vendorCEF() {
 					: // With Ninja CMake would take a GCC from PATH first.
 						`-G "${cmakeGenerator}" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl`;
 
-			// Generate the CEF wrapper project with sandbox disabled.
+			// Generate the CEF wrapper project. Its own flags choose the static runtime (/MT), and CMake has to
+			// choose the same one. The wrapper does not use ATL, which the compiler may not have.
 			// When vcvarsall is available, prefer an MSVC toolchain generator that
 			// does not require a full Visual Studio IDE instance to be discoverable.
 			await runMsvcCommand(
-				`cd vendors\\cef\\build && "${CMAKE_BIN}" ${generatorArgs} -DPROJECT_ARCH=${ARCH === "arm64" ? "arm64" : "x86_64"} -DCEF_USE_SANDBOX=OFF -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PROJECT_INCLUDE=${joinSources}" ..`,
+				`cd vendors\\cef\\build && "${CMAKE_BIN}" ${generatorArgs} -DPROJECT_ARCH=${ARCH === "arm64" ? "arm64" : "x86_64"} -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DUSE_ATL=OFF -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PROJECT_INCLUDE=${joinSources}" ..`,
 			);
 			// Build the wrapper library only.
 			await runMsvcCommand(
@@ -2193,9 +2194,9 @@ async function vendorCEF() {
 					writeFileSync(cefVariablesPath, cefVariables);
 				}
 
-				await $`cd vendors/cef/build && "${CMAKE_BIN}" -DCEF_USE_SANDBOX=OFF -DCMAKE_BUILD_TYPE=Release -DPROJECT_ARCH=arm64 ${unity} ..`;
+				await $`cd vendors/cef/build && "${CMAKE_BIN}" -DCMAKE_BUILD_TYPE=Release -DPROJECT_ARCH=arm64 ${unity} ..`;
 			} else {
-				await $`cd vendors/cef/build && "${CMAKE_BIN}" -DCEF_USE_SANDBOX=OFF -DCMAKE_BUILD_TYPE=Release ${unity} ..`;
+				await $`cd vendors/cef/build && "${CMAKE_BIN}" -DCMAKE_BUILD_TYPE=Release ${unity} ..`;
 			}
 
 			await $`cd vendors/cef/build && make -j$(nproc) libcef_dll_wrapper`;
