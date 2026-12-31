@@ -7165,27 +7165,17 @@ bool initializeCEF() {
     CefString(&settings.framework_dir_path) = [frameworkPath UTF8String];
   }
 
-  // Match the helper name to the actual host executable. Native modes launch
-  // a different host binary than Cottontail.
-  NSString *executablePath =
-      [[[NSProcessInfo processInfo] arguments] firstObject];
-  NSString *executableName =
-      [[executablePath lastPathComponent] stringByDeletingPathExtension];
-  NSString *helperPath = nil;
-  if (bundlePath && executableName.length > 0) {
-    NSString *helperRelativePath = [NSString
-        stringWithFormat:
-            @"Contents/Frameworks/%@ Helper.app/Contents/MacOS/%@ Helper",
-            executableName, executableName];
-    helperPath = [bundlePath stringByAppendingPathComponent:helperRelativePath];
-  }
+  // The app's build renames "bun Helper.app" and its variants, such as
+  // "bun Helper (GPU).app". CEF adds the variant to this path on its own.
+  NSString *helperPath = [bundlePath
+      stringByAppendingPathComponent:
+          @"Contents/Frameworks/HexVoyage.app/Contents/MacOS/HexVoyage"];
   if (helperPath &&
       [[NSFileManager defaultManager] isExecutableFileAtPath:helperPath]) {
     CefString(&settings.browser_subprocess_path) = [helperPath UTF8String];
     NSLog(@"[CEF] Using helper at: %@", helperPath);
   } else {
-    NSLog(@"[CEF] Helper not found for executable '%@' at %@", executableName,
-          helperPath);
+    NSLog(@"[CEF] Helper not found at %@", helperPath);
   }
 
   // Add cache path to prevent warnings and potential issues

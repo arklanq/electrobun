@@ -7199,18 +7199,6 @@ ELECTROBUN_EXPORT bool initCEF() {
     }
     const std::wstring executableDir = executablePath.substr(0, lastSlash);
 
-    std::wstring helperBaseName = L"bun";
-    {
-        std::wstring exeName = executablePath.substr(lastSlash + 1);
-        const size_t dot = exeName.find_last_of(L'.');
-        if (dot != std::wstring::npos) {
-            exeName = exeName.substr(0, dot);
-        }
-        if (!exeName.empty()) {
-            helperBaseName = exeName;
-        }
-    }
-
     // Set up CEF paths (resources are in ./cef relative to executable)
     const std::wstring cefResourceDir = executableDir + L"\\cef";
 
@@ -7297,9 +7285,10 @@ ELECTROBUN_EXPORT bool initCEF() {
                   << std::endl;
     }
 
-    // Set the subprocess path to the helper executable
+    // The app's build renames "bun Helper.exe", because players see this name
+    // in the settings of Windows and of the graphics driver.
     CefString(&settings.browser_subprocess_path) =
-        executableDir + L"\\" + helperBaseName + L" Helper.exe";
+        executableDir + L"\\HexVoyage.exe";
     
     // Set paths - icudtl.dat and .pak files are in cef directory root
     CefString(&settings.resources_dir_path) = cefResourceDir;

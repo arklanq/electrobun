@@ -318,7 +318,6 @@ using MenuJsonValue = MenuItemJson;
 class ContainerView;
 class CEFWebViewImpl;
 std::string getExecutableDir();
-std::string getExecutableBaseName();
 GtkWidget* getContainerViewOverlay(GtkWidget* window);
 GtkWidget* createMenuFromParsedItems(const std::vector<MenuJsonValue>& items, ZigStatusItemHandler clickHandler, uint32_t trayId);
 GtkWidget* createApplicationMenuBar(const std::vector<MenuJsonValue>& items, ZigStatusItemHandler clickHandler);
@@ -596,23 +595,6 @@ std::string getExecutableDir() {
         }
     }
     return "."; // fallback to current directory
-}
-
-std::string getExecutableBaseName() {
-    char path[1024];
-    ssize_t len = readlink("/proc/self/exe", path, sizeof(path) - 1);
-    if (len != -1) {
-        path[len] = '\0';
-        std::string exePath(path);
-        size_t lastSlash = exePath.find_last_of('/');
-        std::string fileName = lastSlash != std::string::npos
-            ? exePath.substr(lastSlash + 1)
-            : exePath;
-        if (!fileName.empty()) {
-            return fileName;
-        }
-    }
-    return "bun";
 }
 
 static bool x11GetWindowAttributesSafe(Display* display, Window window, XWindowAttributes* outAttrs) {
@@ -2721,9 +2703,8 @@ bool initializeCEF() {
     CefString(&settings.resources_dir_path) = execDir;
     CefString(&settings.locales_dir_path) = execDir + "/locales";
     
-    // Match the helper name to the actual host executable (Cottontail or native main).
-    CefString(&settings.browser_subprocess_path) =
-        execDir + "/" + getExecutableBaseName() + " Helper";
+    // The app's build renames "bun Helper".
+    CefString(&settings.browser_subprocess_path) = execDir + "/HexVoyage";
     
     // Set cache path with identifier/channel structure (consistent with CLI and updater)
     // Use ~/.cache/identifier/channel/CEF
